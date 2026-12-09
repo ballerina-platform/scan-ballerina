@@ -199,9 +199,6 @@ while IFS= read -r unit; do
     fi
     task_file="$base_dir/.scannerwork/report-task.txt"
     protect "$base_dir/.scannerwork"
-    # The platform plugin writes the report it hands to SonarScanner into the package.
-    protect "$path/sonar-handoff.sarif"
-    protect "$path/sonar-handoff-legacy.json"
     rm -f "$task_file"
     log="$WORK/logs/sonarqube-$idx.log"
     # These override the properties file.

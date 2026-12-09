@@ -79,8 +79,9 @@ jobs:
             || fail "sonarqube-failure: expected the step to fail with result error, got '$SONARQUBE_OUTCOME' and '$SONARQUBE_RESULT'"
           [ -f "$SONARQUBE_WORK/reports/0.sarif" ] || fail "sonarqube-failure: the SARIF scan must pass"
           [ -f "$SONARQUBE_SARIF_FILE" ] || fail "sonarqube-failure: a failed SonarQube scan must not stop the SARIF file"
+          # Plugin 1.x asks the server for its Ballerina plugin before it runs SonarScanner, which fails on the dummy server.
           grep -qF 'Unable to check whether the SonarQube server at https://sonarqube.example.invalid has the Ballerina plugin' "$SONARQUBE_WORK/logs/sonarqube-0.log" \
-            || fail "sonarqube-failure: the SonarQube scan must load the plugin from Scan.toml and ask the server for its Ballerina plugin"
+            || fail "sonarqube-failure: the SonarQube scan must load the plugin from Scan.toml and fail on the dummy server"
 
           sha256sum -c "$RUNNER_TEMP/scan-toml.sha256" || fail "Scan.toml must be restored byte for byte"
           [ -z "$(git status --porcelain -- test)" ] || fail "The scans left changes in test: $(git status --porcelain -- test)"
@@ -188,8 +189,8 @@ jobs:
           jq -e '.[0] | ."scan-toml-kind" == "remote"
               and .plugin == {kind: "url", value: "https://localhost:8443/sonar-platform-plugin.jar"}' \
             "$SONARQUBE_WORK/sonarqube.json" > /dev/null || fail "sonarqube: the plugin must resolve to the URL in the remote Scan.toml"
-          grep -qF 'Unable to check whether the SonarQube server at https://sonarqube.example.invalid has the Ballerina plugin' "$SONARQUBE_WORK/logs/sonarqube-0.log" \
-            || fail "sonarqube: the plugin did not ask the server for its Ballerina plugin"
+          grep -q 'SonarScanner CLI' "$SONARQUBE_WORK/logs/sonarqube-0.log" \
+            || fail "sonarqube: the plugin did not run SonarScanner"
           [ "$SONARQUBE_OUTCOME" = failure ] && [ "$SONARQUBE_RESULT" = error ] \
             || fail "sonarqube: expected the step to fail with result error, got '$SONARQUBE_OUTCOME' and '$SONARQUBE_RESULT'"
 

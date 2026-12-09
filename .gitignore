@@ -27,5 +27,3 @@ replay_pid*
 # scans only packages whose dependencies it locks.
 target/
 .scannerwork/
-sonar-handoff.sarif
-sonar-handoff-legacy.json
