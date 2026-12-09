@@ -199,6 +199,7 @@ while IFS= read -r unit; do
     fi
     task_file="$base_dir/.scannerwork/report-task.txt"
     protect "$base_dir/.scannerwork"
+    protect_plugin_handoff_files "$path"
     rm -f "$task_file"
     log="$WORK/logs/sonarqube-$idx.log"
     # These override the properties file.

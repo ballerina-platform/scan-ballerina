@@ -883,6 +883,14 @@ protect() {
   printf '%s\t%s\t%s\n' "$path" "${backup:--}" "${written:--}" >> "$JOURNAL/manifest.tsv"
 }
 
+# TODO(GA): remove once the action pins a SonarQube platform plugin with sonar-ballerina#42 fixed; the plugin writes these files into the package and never deletes them.
+# Makes restore_files delete the report files the platform plugin writes into package $1, and keep
+# those that were there before the scan.
+protect_plugin_handoff_files() {
+  protect "$1/sonar-handoff.sarif"
+  protect "$1/sonar-handoff-legacy.json"
+}
+
 # Reads one journal line into original, backup and written, with "-" read back as empty.
 read_journal_line() {
   IFS=$'\t' read -r original backup written || return 1

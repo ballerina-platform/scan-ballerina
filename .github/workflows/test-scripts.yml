@@ -1117,6 +1117,37 @@ jobs:
           check not-a-mapping '' 'foo' fail error "platform-config must be a mapping keyed by platform"
           [ "$FAILURES" -eq 0 ] || exit 1
 
+      # The platform plugin writes its report files into the package and never deletes them, so the
+      # SonarQube pass deletes those it created, and keeps those that were there before.
+      - name: Remove the report files the platform plugin leaves
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          source scripts/lib.sh
+          export SCAN_WORK_DIR="$RUNNER_TEMP/handoff-files"
+          PKG="$SCAN_WORK_DIR/pkg"
+          mkdir -p "$PKG"
+          # Outside a git repository, the journal is kept in the work directory.
+          GITHUB_WORKSPACE="$SCAN_WORK_DIR"
+          export GITHUB_WORKSPACE
+          journal_init
+          echo kept > "$PKG/sonar-handoff-legacy.json"
+          protect_plugin_handoff_files "$PKG"
+          # The plugin writes both files during the scan.
+          echo report > "$PKG/sonar-handoff.sarif"
+          echo '[]' > "$PKG/sonar-handoff-legacy.json"
+          restore_files
+          [ ! -e "$PKG/sonar-handoff.sarif" ] || fail "The sonar-handoff.sarif the scan created must be deleted"
+          [ "$(cat "$PKG/sonar-handoff-legacy.json")" = kept ] || fail "The sonar-handoff-legacy.json that was there before must be kept"
+          # Neither file was there before this scan.
+          rm "$PKG/sonar-handoff-legacy.json"
+          protect_plugin_handoff_files "$PKG"
+          echo report > "$PKG/sonar-handoff.sarif"
+          echo '[]' > "$PKG/sonar-handoff-legacy.json"
+          restore_files
+          [ -z "$(ls -A "$PKG")" ] || fail "Both files the scan created must be deleted: $(ls -A "$PKG")"
+
       # bal scan leaves out the test sources and applies the suppressions itself, and its gate is
       # turned off, since report.sh applies the action's gate.
       - name: Check the arguments of bal scan
