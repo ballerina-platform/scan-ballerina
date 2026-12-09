@@ -1146,7 +1146,7 @@ jobs:
               SCAN_TOOL_VERSION=1.1.0 EXCLUDE_TESTS="$2" SUPPRESSIONS="$3" CATEGORY="$1" bash scripts/scan.sh > "$WORK/$1.log" \
               || fail "$1: scan.sh failed: $(cat "$WORK/$1.log")"
             ! grep -q '^::warning' "$WORK/$1.log" || fail "$1: unexpected warning: $(grep '^::warning' "$WORK/$1.log")"
-            grep -qx -- --format=sarif "$WORK/$1.args" || fail "$1: did not pass --format=sarif"
+            grep -qx -- --report=sarif "$WORK/$1.args" || fail "$1: did not pass --report=sarif"
             grep -qx -- --fail-on-severity=NONE "$WORK/$1.args" || fail "$1: did not turn the gate of bal scan off"
           }
           args() { paste -sd ' ' "$WORK/$1.args"; }

@@ -2,7 +2,7 @@
 # Step 6: runs bal scan on each package or workspace found by find-packages.sh.
 #
 # Each unit gets a SARIF pass, and with SONARQUBE=true a SonarQube pass:
-#   - SARIF pass: bal scan --format=sarif. bal scan uses a [[platform]] entry only when
+#   - SARIF pass: bal scan --report=sarif. bal scan uses a [[platform]] entry only when
 #     --platforms names it, so Scan.toml is read as it is.
 #   - SonarQube pass: bal scan --platforms=sonarqube, with the package's resolved settings passed
 #     to SonarScanner as environment variables of that process only, and the installed
@@ -171,7 +171,7 @@ while IFS= read -r unit; do
   done < <(jq -c '."scan-config" // [] | .[]' <<< "$unit")
 
   status=0
-  run_bal_scan "$path" "$WORK/logs/scan-$idx.log" --format=sarif "${SCAN_ARGS[@]}" || status=$?
+  run_bal_scan "$path" "$WORK/logs/scan-$idx.log" --report=sarif "${SCAN_ARGS[@]}" || status=$?
   restore_files
 
   # bal.bat does not always pass on the exit code of bal scan, so the report decides too.
@@ -199,11 +199,12 @@ while IFS= read -r unit; do
     fi
     task_file="$base_dir/.scannerwork/report-task.txt"
     protect "$base_dir/.scannerwork"
-    protect "$path/ballerina-static-code-analysis-results.json"
+    # The platform plugin writes the report it hands to SonarScanner into the package.
+    protect "$path/sonar-handoff.sarif"
+    protect "$path/sonar-handoff-legacy.json"
     rm -f "$task_file"
     log="$WORK/logs/sonarqube-$idx.log"
-    # These override the properties file. analyzedResultsPath is set here since the plugin's own
-    # command-line value does not reach SonarScanner on every OS, and bal scan would then run twice.
+    # These override the properties file.
     user_params="$(jq -c 'objects' <<< "${SONAR_SCANNER_JSON_PARAMS:-}" 2> /dev/null || true)"
     [ -n "$user_params" ] || user_params='{}'
     if sonar_exclusions_set "$properties_file" "$user_params"; then
@@ -211,9 +212,8 @@ while IFS= read -r unit; do
     fi
     params="$(jq -c \
       --arg settings "$(to_native_path "$properties_file")" \
-      --arg results "$(to_native_path "$ROOT/$path/ballerina-static-code-analysis-results.json")" \
       --argjson user "$user_params" \
-      '$user + {"sonar.projectKey": ."project-key", analyzedResultsPath: $results}
+      '$user + {"sonar.projectKey": ."project-key"}
         + (if ."project-name" != "" then {"sonar.projectName": ."project-name"} else {} end)
         + (if $settings != "" then {"project.settings": $settings} else {} end)' <<< "$settings")"
     use_plugin "$settings" "$(unit_scan_config "$unit" "$path")"

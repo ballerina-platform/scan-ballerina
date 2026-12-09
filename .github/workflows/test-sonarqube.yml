@@ -347,9 +347,9 @@ jobs:
             || fail "The action did not request the plugin from the URL"
           [ ! -e "$RUNNER_TEMP/scan-ballerina-tools/sonar-platform-plugin-1.0.0-alpha.1.jar" ] \
             || fail "The default plugin version must not be downloaded when Scan.toml gives a URL"
-          grep -q 'SonarScanner CLI' "$WORK/logs/sonarqube-0.log" || fail "The plugin did not run SonarScanner"
+          grep -qF 'Unable to check whether the SonarQube server at https://sonarqube.example.invalid has the Ballerina plugin' "$WORK/logs/sonarqube-0.log" || fail "The plugin did not ask the configured server for its Ballerina plugin"
           grep -qF 'https://sonarqube.example.invalid/' "$WORK/logs/sonarqube-0.log" \
-            || fail "SonarScanner did not report to the configured server"
+            || fail "The plugin did not use the configured server"
           [ "$OUTCOME" = failure ] || fail "The step should fail, since the server does not exist, but its outcome is '$OUTCOME'"
           [ "$RESULT" = error ] || fail "result is '$RESULT', expected error"
           [ -f "$SARIF_FILE" ] || fail "A failed SonarQube scan must not stop the SARIF file, got sarif-file '$SARIF_FILE'"
@@ -407,7 +407,7 @@ jobs:
           source scripts/lib.sh
           [ "$(sha256_of "$PLUGIN_FILE")" = "$(sonar_plugin_sha256 1.0.0-alpha.1)" ] \
             || fail "The checksum pinned for version 1.0.0-alpha.1 does not match the published plugin"
-          grep -q 'SonarScanner CLI' "$WORK/logs/sonarqube-0.log" || fail "The plugin did not run SonarScanner"
+          grep -qF 'Unable to check whether the SonarQube server at https://sonarqube.example.invalid has the Ballerina plugin' "$WORK/logs/sonarqube-0.log" || fail "The plugin did not ask the configured server for its Ballerina plugin"
           [ "$OUTCOME" = failure ] || fail "The step should fail, since the server does not exist, but its outcome is '$OUTCOME'"
           [ "$RESULT" = error ] || fail "result is '$RESULT', expected error"
           # SonarQube is one destination, so its failure still leaves the SARIF file and the counts.
@@ -458,8 +458,8 @@ jobs:
             || fail "The plugin must default to version 1.0.0-alpha.1 for bal scan 1.0.0"
           PLUGIN_FILE="$(jq -r '.[0]."plugin-file"' "$WORK/sonarqube.json")"
           [ "$PLUGIN_FILE" = "$RUNNER_TEMP/scan-ballerina-tools/sonar-platform-plugin-1.0.0-alpha.1.jar" ] || fail "plugin-file is '$PLUGIN_FILE'"
-          # The plugin ran with bal scan 1.0.0 and started SonarScanner.
-          grep -q 'SonarScanner CLI' "$WORK/logs/sonarqube-0.log" || fail "The plugin did not run SonarScanner"
+          # The plugin ran with bal scan 1.0.0 and asked the server for its Ballerina plugin.
+          grep -qF 'Unable to check whether the SonarQube server at https://sonarqube.example.invalid has the Ballerina plugin' "$WORK/logs/sonarqube-0.log" || fail "The plugin did not ask the configured server for its Ballerina plugin"
           [ "$OUTCOME" = failure ] || fail "The step should fail, since the server does not exist, but its outcome is '$OUTCOME'"
           [ "$RESULT" = error ] || fail "result is '$RESULT', expected error"
           [ -f "$SARIF_FILE" ] || fail "A failed SonarQube scan must not stop the SARIF file, got sarif-file '$SARIF_FILE'"
@@ -530,9 +530,9 @@ jobs:
             || fail "properties: the plugin must default to the pinned version 1.0.0-alpha.1"
           [ -f "$RUNNER_TEMP/scan-ballerina-tools/sonar-platform-plugin-1.0.0-alpha.1.jar" ] || fail "properties: the pinned plugin was not downloaded"
           grep -qF 'https://sonarqube.example.invalid/' "$PROPERTIES_WORK/logs/sonarqube-0.log" \
-            || fail "properties: SonarScanner did not report to host-url"
+            || fail "properties: the plugin did not use host-url"
           if grep -qF 'properties.example.invalid' "$PROPERTIES_WORK/logs/sonarqube-0.log"; then
-            fail "properties: SonarScanner used sonar.host.url instead of host-url"
+            fail "properties: the plugin used sonar.host.url instead of host-url"
           fi
           [ "$PROPERTIES_OUTCOME" = failure ] && [ "$PROPERTIES_RESULT" = error ] \
             || fail "properties: expected the step to fail with result error, got '$PROPERTIES_OUTCOME' and '$PROPERTIES_RESULT'"
@@ -591,7 +591,7 @@ jobs:
           jq -e 'length == 1 and (.[0] | .package == "test/projects/multi/orders"
               and ."project-key" == "orders" and ."project-name" == "Orders Service")' \
             "$WORK/sonarqube.json" > /dev/null || fail "orders must take the platform-level key and the name from its item"
-          # The settings passed, so the scan reached SonarScanner, which fails on the dummy server.
-          grep -q 'SonarScanner CLI' "$WORK/logs/sonarqube-0.log" || fail "The plugin did not run SonarScanner"
+          # The settings passed, so the scan reached the plugin, which fails on the dummy server.
+          grep -qF 'Unable to check whether the SonarQube server at https://sonarqube.example.invalid has the Ballerina plugin' "$WORK/logs/sonarqube-0.log" || fail "The plugin did not ask the configured server for its Ballerina plugin"
           [ "$OUTCOME" = failure ] || fail "The step should fail, since the server does not exist, but its outcome is '$OUTCOME'"
           [ "$RESULT" = error ] || fail "result is '$RESULT', expected error"
