@@ -9,20 +9,66 @@
 
 set -euo pipefail
 
-# Supported scan tool lines, oldest first: oldest version, first version after the line ("-" when
-# open), and oldest Ballerina that runs it. 0.12.x lacks the scan options the action uses.
+# Supported scan tool lines, ordered by version and not overlapping: oldest version, first version
+# after the line ("-" when open), and oldest Ballerina that runs it. A line's Ballerina does not grow
+# with its version: 1.0.x, for Ballerina 2201.12.x like 0.11.x, comes after 0.13.x and 0.14.x, for
+# 2201.13.x. 0.12.x lacks the scan options the action uses.
 SCAN_TOOL_LINES="\
 0.11.1 0.12.0 2201.12.0
-0.13.0 - 2201.13.0
+0.13.0 1.0.0 2201.13.0
+1.0.0 1.1.0 2201.12.0
+1.1.0 - 2201.13.0
 "
 # The lines as an array, read once: version_ge's here-strings break a here-string loop in a command
 # substitution. read -a, since mapfile is missing from the bash 3.2 of macOS runners.
 IFS=$'\n' read -r -d '' -a SCAN_TOOL_ROWS <<< "$SCAN_TOOL_LINES" || true
 
-# The oldest supported scan tool and the oldest Ballerina that runs it, and the same for the newest line.
+# The oldest supported scan tool and the oldest Ballerina, which runs it, and the same for the newest
+# line, the open one, which is not the one with the newest Ballerina.
 read -r MIN_TOOL_VERSION _ MIN_BALLERINA_VERSION <<< "$SCAN_TOOL_LINES"
-read -r NEWEST_LINE_TOOL_VERSION _ NEWEST_LINE_BALLERINA_VERSION <<< "$(awk 'NF { last = $0 } END { print last }' <<< "$SCAN_TOOL_LINES")"
-SUPPORTED_TOOL_VERSIONS="bal scan $MIN_TOOL_VERSION or later of 0.11.x, for Ballerina 2201.12.x, and $NEWEST_LINE_TOOL_VERSION or later"
+read -r NEWEST_LINE_TOOL_VERSION _ NEWEST_LINE_BALLERINA_VERSION <<< "$(awk '$2 == "-"' <<< "$SCAN_TOOL_LINES")"
+
+# Prints the versions of a scan tool line, from its oldest version $1 and first version after it $2,
+# such as 0.11.1 or later of 0.11.x, 1.0.x, 0.13.0 or later before 1.0.0, or 1.1.0 or later.
+tool_line_text() {
+  local major minor patch next
+  if [ "$2" = - ]; then
+    printf '%s or later' "$1"
+    return
+  fi
+  IFS=. read -r major minor patch <<< "$1"
+  next="$major.$((minor + 1)).0"
+  if [ "$2" != "$next" ]; then
+    printf '%s or later before %s' "$1" "$2"
+  elif [ "$patch" = 0 ]; then
+    printf '%s.%s.x' "$major" "$minor"
+  else
+    printf '%s or later of %s.%s.x' "$1" "$major" "$minor"
+  fi
+}
+
+# Prints the supported lines grouped by the Ballerina they need, oldest Ballerina first. With $1,
+# only the lines that need Ballerina $1 or later, by the same order.
+tool_lines_text() {
+  local bal bals row first below needed text="" lines
+  IFS=$'\n' read -r -d '' -a bals <<< "$(awk 'NF { print $3 }' <<< "$SCAN_TOOL_LINES" | sort -u -t. -k1,1n -k2,2n -k3,3n)" || true
+  for bal in "${bals[@]}"; do
+    [ -z "${1:-}" ] || version_ge "$bal" "$1" || continue
+    lines=""
+    for row in "${SCAN_TOOL_ROWS[@]}"; do
+      read -r first below needed <<< "$row"
+      [ "$needed" = "$bal" ] || continue
+      lines="${lines:+$lines and }$(tool_line_text "$first" "$below")"
+    done
+    text="${text:+$text, and }$lines, which need Ballerina $bal or later"
+  done
+  printf '%s' "$text"
+}
+
+# Prints the supported scan tools for a message, such as "The action supports ...".
+supported_tool_versions() {
+  printf 'bal scan %s' "$(tool_lines_text)"
+}
 
 # Succeeds when the action supports scan tool version $1.
 tool_supported() {
@@ -38,23 +84,43 @@ tool_supported() {
   return 1
 }
 
-# The first Ballerina the scan tool 0.13.0, the first supported one that scans workspaces, runs on.
-# 0.11.x loads only packages.
+# Workspaces came with Ballerina 2201.13.0, so only the scan tool lines for it scan them: 0.11.x
+# and 1.0.x, for 2201.12.x, load only packages.
 MIN_WORKSPACE_BALLERINA_VERSION="2201.13.0"
-MIN_WORKSPACE_TOOL_VERSION="0.13.0"
+
+# Succeeds when scan tool version $1 scans workspaces.
+tool_scans_workspaces() {
+  version_ge "$(known_tool_min_ballerina "$1")" "$MIN_WORKSPACE_BALLERINA_VERSION"
+}
 
 # Prints a boolean input that defaults to true as true or false.
 bool_setting() {
   [ "$(trim "$1")" = false ] && echo false || echo true
 }
 
+# bal pulls packages and tools from Ballerina DEV Central when BALLERINA_DEV_CENTRAL is true, in any
+# case, as for testing a pre-release, so the registry calls follow it. The answers cached for a job
+# are kept apart per Central, so that a DEV Central answer is never used for Ballerina Central.
+case "${BALLERINA_DEV_CENTRAL:-}" in
+  [Tt][Rr][Uu][Ee])
+    CENTRAL_REGISTRY_URL="https://api.dev-central.ballerina.io/2.0/registry"
+    CENTRAL_CACHE_PREFIX="dev-central-"
+    ;;
+  *)
+    CENTRAL_REGISTRY_URL="https://api.central.ballerina.io/2.0/registry"
+    CENTRAL_CACHE_PREFIX=""
+    ;;
+esac
+
 # The Central API 'bal tool pull scan' uses to pick the latest scan tool for a Ballerina version.
-CENTRAL_TOOLS_URL="https://api.central.ballerina.io/2.0/registry/tools"
+CENTRAL_TOOLS_URL="$CENTRAL_REGISTRY_URL/tools"
 CENTRAL_PLATFORM="java21"
 # The Central APIs for the latest Ballerina, which setup-ballerina also uses, and for every
 # published scan tool version, with each version's details under $CENTRAL_SCAN_TOOL_VERSIONS_URL/<version>.
+# Ballerina comes from Ballerina Central with DEV Central too: setup-ballerina installs it from
+# there, and DEV Central does not keep its latest distribution up to date.
 CENTRAL_LATEST_BALLERINA_URL="https://api.central.ballerina.io/2.0/update-tool/distributions/latest?version=2201.0.0"
-CENTRAL_SCAN_TOOL_VERSIONS_URL="https://api.central.ballerina.io/2.0/registry/packages/ballerina/tool_scan"
+CENTRAL_SCAN_TOOL_VERSIONS_URL="$CENTRAL_REGISTRY_URL/packages/ballerina/tool_scan"
 
 # Options of every curl call: HTTPS only, with retries, and limits that fail a connection or a
 # transfer that stalls instead of hanging the job. Downloads can be large, so there is no overall limit.
@@ -118,7 +184,7 @@ gh_pages() {
 # Prints the latest scan tool compatible with Ballerina $1. Central picks it from the Ballerina
 # version in the User-Agent, as it does for 'bal tool pull scan'.
 latest_compatible_tool_version() {
-  cached_latest_version "scan-tool-for-ballerina-$1" fetch_compatible_tool_version "$1"
+  cached_latest_version "${CENTRAL_CACHE_PREFIX}scan-tool-for-ballerina-$1" fetch_compatible_tool_version "$1"
 }
 fetch_compatible_tool_version() {
   central_get -H "User-Agent: $1" -H "Ballerina-Platform: $CENTRAL_PLATFORM" "$CENTRAL_TOOLS_URL/scan" \
@@ -131,12 +197,12 @@ pick_compatible_tool() {
   PICKED_TOOL="$(latest_compatible_tool_version "$1")" || return 1
   echo "The latest bal scan compatible with Ballerina $1 is $PICKED_TOOL."
   tool_supported "$PICKED_TOOL" \
-    || die "The latest bal scan compatible with Ballerina $1 is $PICKED_TOOL, which is not supported. The action supports $SUPPORTED_TOOL_VERSIONS, which needs Ballerina $NEWEST_LINE_BALLERINA_VERSION or later. Set tool-version to a supported version that runs on Ballerina $1, or set ballerina-version to $NEWEST_LINE_BALLERINA_VERSION or later."
+    || die "The latest bal scan compatible with Ballerina $1 is $PICKED_TOOL, which is not supported. The action supports $(supported_tool_versions). Set tool-version to a supported version that runs on Ballerina $1, or set ballerina-version to $NEWEST_LINE_BALLERINA_VERSION or later, which runs bal scan $NEWEST_LINE_TOOL_VERSION and later."
 }
 
 # Prints the latest scan tool release, whatever Ballerina it needs. Pre-releases are left out.
 latest_tool_version() {
-  cached_latest_version latest-scan-tool fetch_latest_tool_version
+  cached_latest_version "${CENTRAL_CACHE_PREFIX}latest-scan-tool" fetch_latest_tool_version
 }
 fetch_latest_tool_version() {
   central_get "$CENTRAL_SCAN_TOOL_VERSIONS_URL" | jq -r '.[]' \
@@ -148,7 +214,7 @@ fetch_latest_tool_version() {
 # Ballerina of the scan tool's line is used when that is later.
 tool_min_ballerina() {
   local central known
-  central="$(cached_version "ballerina-for-scan-tool-$1" fetch_tool_min_ballerina "$1")" || return 1
+  central="$(cached_version "${CENTRAL_CACHE_PREFIX}ballerina-for-scan-tool-$1" fetch_tool_min_ballerina "$1")" || return 1
   known="$(known_tool_min_ballerina "$1")"
   if version_ge "$known" "$central"; then
     printf '%s' "$known"
@@ -172,13 +238,16 @@ tool_missing() {
   [ -n "${SCAN_WORK_DIR:-}" ] && [ -e "$SCAN_WORK_DIR/scan-tool-$1.missing" ]
 }
 
-# Prints the oldest Ballerina of the supported scan tool line that version $1 belongs to.
+# Prints the oldest Ballerina of the supported scan tool line that version $1 belongs to, the
+# closest older line for a version between lines. A pre-release counts as its release, so that
+# 1.0.0-alpha belongs to the 1.0.x line, not 0.13.x. The lines are ordered by version, so the last
+# one that starts at or before it is its own.
 known_tool_min_ballerina() {
   local row needed="$MIN_BALLERINA_VERSION" first
   for row in "${SCAN_TOOL_ROWS[@]}"; do
     [ -n "$row" ] || continue
     read -r first _ <<< "$row"
-    if version_ge "$1" "$first"; then
+    if version_ge "${1%%-*}" "$first"; then
       needed="${row##* }"
     fi
   done
@@ -451,14 +520,14 @@ check_workspace_support() {
   local bal="$1" tool="$2" units="$3" unsupported="" workspaces ws
   if [[ "$bal" =~ ^[0-9] ]] && ! version_ge "$bal" "$MIN_WORKSPACE_BALLERINA_VERSION"; then
     unsupported="Ballerina $bal"
-  elif [[ "$tool" =~ ^[0-9] ]] && ! version_ge "$tool" "$MIN_WORKSPACE_TOOL_VERSION"; then
+  elif [[ "$tool" =~ ^[0-9] ]] && ! tool_scans_workspaces "$tool"; then
     unsupported="bal scan $tool"
   fi
   [ -n "$unsupported" ] || return 0
   workspaces="$(jq -r '.[] | select(.kind == "workspace") | .path' "$units")"
   [ -n "$workspaces" ] || return 0
   while IFS= read -r ws; do log_error "'$ws' is a workspace, which $unsupported does not support."; done <<< "$workspaces"
-  die "This run uses $unsupported, which does not support workspaces. Workspaces need Ballerina $MIN_WORKSPACE_BALLERINA_VERSION or later and bal scan $MIN_WORKSPACE_TOOL_VERSION or later: set ballerina-version to $MIN_WORKSPACE_BALLERINA_VERSION or later, and leave tool-version empty or set it to $MIN_WORKSPACE_TOOL_VERSION or later. Or leave the workspaces out with exclude-paths."
+  die "This run uses $unsupported, which does not support workspaces. Workspaces need Ballerina $MIN_WORKSPACE_BALLERINA_VERSION or later and bal scan $(tool_lines_text "$MIN_WORKSPACE_BALLERINA_VERSION"): set ballerina-version to $MIN_WORKSPACE_BALLERINA_VERSION or later, and set tool-version to $NEWEST_LINE_TOOL_VERSION or later, or leave it empty to use the latest version compatible with that Ballerina. Or leave the workspaces out with exclude-paths."
 }
 
 # Prints the active scan tool version, or nothing when none is installed. Before Ballerina 2201.13,

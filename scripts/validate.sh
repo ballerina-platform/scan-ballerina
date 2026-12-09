@@ -100,7 +100,7 @@ if [ -n "$TOOL_VERSION" ] && [ "$TOOL_VERSION" != latest ]; then
   if [[ ! "$TOOL_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
     error "tool-version must be empty, latest or a version such as $NEWEST_LINE_TOOL_VERSION, got '$TOOL_VERSION'."
   elif ! tool_supported "$TOOL_VERSION"; then
-    error "tool-version is $TOOL_VERSION, which is not supported. The action supports $SUPPORTED_TOOL_VERSIONS. Set one of these, or leave it empty to use the latest version compatible with the Ballerina version."
+    error "tool-version is $TOOL_VERSION, which is not supported. The action supports $(supported_tool_versions). Set one of these, or leave it empty to use the latest version compatible with the Ballerina version."
   fi
 fi
 BALLERINA_VERSION="$(trim "${BALLERINA_VERSION:-}")"

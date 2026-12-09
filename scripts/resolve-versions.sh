@@ -52,7 +52,8 @@ TOOL_CHECKED=true
 TOOL_PICKED=false
 
 # 2. Ballerina. An empty ballerina-version keeps a bal on the path that can run the given scan
-# tool, or with an empty tool-version the newest supported line, so it is not limited to 0.11.x.
+# tool, or with an empty tool-version the newest supported line, so it is not limited to 0.11.x or
+# 1.0.x, which do not scan workspaces.
 if [ -n "$TOOL" ]; then
   tool_needs
   KEEP="$NEEDED"

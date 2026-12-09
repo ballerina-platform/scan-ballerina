@@ -41,6 +41,7 @@ def tool_version:
   [.semanticVersion // "" | capture("^(?<major>[0-9]+)\\.(?<minor>[0-9]+)") | (.major | tonumber), (.minor | tonumber)];
 
 # bal scan 0.11.x reports the rule's title as every result's message, not one about the finding.
+# 1.0.x, for the same Ballerina, has the reporting of 0.13.0 and later, so only below 0.12 counts.
 def generic_messages:
   tool_version as $v | $v != [] and $v < [0, 12];
 
