@@ -318,7 +318,7 @@ An empty `plugin-version`, with no `plugin-path` or `Scan.toml` path, is plugin 
 
 ### Pre-releases from Ballerina DEV Central
 
-To test a scan tool published to Ballerina DEV Central before its release, set the environment variable `BALLERINA_DEV_CENTRAL` to `true` on the job or on the step that uses the action. `bal` itself reads it, so `bal tool pull` pulls the scan tool from DEV Central, and the action asks DEV Central for the scan tool versions: `latest`, the latest version compatible with the Ballerina version for an empty `tool-version`, and the Ballerina each version needs. Ballerina itself still comes from Ballerina Central, as `setup-ballerina` installs it from there. Use it only to test pre-releases.
+To test a scan tool published to Ballerina DEV Central before its release, set the environment variable `BALLERINA_DEV_CENTRAL` to `true` on the job or on the step that uses the action. `bal` itself reads it, so `bal tool pull` pulls the scan tool from DEV Central, and the action asks DEV Central for the scan tool versions: `latest`, the latest version compatible with the Ballerina version for an empty `tool-version`, and the Ballerina each version needs. Ballerina itself still comes from Ballerina Central, as `setup-ballerina` installs it from there, and `bal scan` runs without the variable, so the packages resolve their dependencies from Ballerina Central: DEV Central lacks many of the versions they lock. Use it only to test pre-releases.
 
 ```yaml
 - uses: ballerina-platform/scan-ballerina@v0

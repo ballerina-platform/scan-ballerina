@@ -1121,7 +1121,7 @@ jobs:
           # A fake bal that records its arguments, one per line, and writes an empty SARIF report.
           cat > "$WORK/bin/bal" << 'EOF'
           #!/usr/bin/env bash
-          printf '%s\n' "$@" >> "$ARGS_FILE"
+          printf '%s\n' "$@" "dev-central=${BALLERINA_DEV_CENTRAL:-unset}" >> "$ARGS_FILE"
           mkdir -p target/report
           echo '{"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "Ballerina Scan Tool"}}, "results": []}]}' > target/report/scan_results.sarif
           EOF
@@ -1131,10 +1131,10 @@ jobs:
             "scan-config": [{path: "test/restore/sonarqube-failure", table: false, config: "", url: "",
               "scan-toml": "test/restore/sonarqube-failure/Scan.toml"}]}]' > "$WORK/units.json"
           BEFORE="$(sha256sum test/restore/sonarqube-failure/Scan.toml)"
-          # Usage: scan NAME EXCLUDE_TESTS SUPPRESSIONS
+          # Usage: [DEV=true] scan NAME EXCLUDE_TESTS SUPPRESSIONS
           scan() {
             : > "$WORK/$1.args"
-            PATH="$WORK/bin:$PATH" ARGS_FILE="$WORK/$1.args" SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null \
+            BALLERINA_DEV_CENTRAL="${DEV:-}" PATH="$WORK/bin:$PATH" ARGS_FILE="$WORK/$1.args" SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null \
               SCAN_TOOL_VERSION=0.13.0 EXCLUDE_TESTS="$2" SUPPRESSIONS="$3" CATEGORY="$1" bash scripts/scan.sh > "$WORK/$1.log" \
               || fail "$1: scan.sh failed: $(cat "$WORK/$1.log")"
             ! grep -q '^::warning' "$WORK/$1.log" || fail "$1: unexpected warning: $(grep '^::warning' "$WORK/$1.log")"
@@ -1150,6 +1150,9 @@ jobs:
           grep -qx -- --exclude-tests=false "$WORK/with-tests.args" || fail "with-tests: expected --exclude-tests=false, got $(args with-tests)"
           scan ignored true false
           grep -qx -- --ignore-suppressions "$WORK/ignored.args" || fail "ignored: did not pass --ignore-suppressions"
+          # The packages resolve their dependencies from Ballerina Central with a scan tool from DEV Central.
+          DEV=true scan dev-central '' ''
+          grep -qx dev-central=unset "$WORK/dev-central.args" || fail "dev-central: bal scan must run without BALLERINA_DEV_CENTRAL, got $(args dev-central)"
 
           [ "$(sha256sum test/restore/sonarqube-failure/Scan.toml)" = "$BEFORE" ] || fail "The SARIF scan must leave Scan.toml as it is"
           [ -z "$(git status --porcelain -- test)" ] || fail "The scans left changes in test: $(git status --porcelain -- test)"
