@@ -701,7 +701,15 @@ jobs:
             version_ge "${row##* }" "$MIN_BALLERINA_VERSION" || fail "Line '$row' needs a Ballerina older than $MIN_BALLERINA_VERSION"
           done
           [ "$DEFAULT_SONAR_PLUGIN_VERSION" = 0.4.0 ] || fail "The default plugin is $DEFAULT_SONAR_PLUGIN_VERSION"
-          for v in 0.4.0 0.3.1 0.3.0; do
+          # Scan tool 1.0.0 and later default to the 1.x plugin, and 0.x tools, or an unknown tool, to 0.4.0
+          for tool in 1.0.0 1.0.1 1.1.0 1.1.0-rc.1; do
+            [ "$(default_sonar_plugin_version "$tool")" = "$DEFAULT_SONAR_PLUGIN_VERSION_1X" ] \
+              || fail "Scan tool $tool must default to plugin $DEFAULT_SONAR_PLUGIN_VERSION_1X"
+          done
+          for tool in 0.11.1 0.13.0 0.14.0 ""; do
+            [ "$(default_sonar_plugin_version "$tool")" = 0.4.0 ] || fail "Scan tool '$tool' must default to plugin 0.4.0"
+          done
+          for v in "$DEFAULT_SONAR_PLUGIN_VERSION_1X" 0.4.0 0.3.1 0.3.0; do
             [[ "$(sonar_plugin_sha256 "$v")" =~ ^[0-9a-f]{64}$ ]] || fail "Plugin $v must have a pinned SHA-256"
           done
           ! sonar_plugin_sha256 0.2.0 > /dev/null || fail "Plugin 0.2.0 must have no pinned SHA-256"

@@ -314,7 +314,7 @@ The line, not the version number, decides the Ballerina a scan tool needs: `1.0.
 
 When Ballerina Central picks a scan tool the action does not support, such as `0.11.0` for Ballerina `2201.12.x` before `0.11.1` is published, the step fails before the scan tool is installed.
 
-An empty `plugin-version`, with no `plugin-path` or `Scan.toml` path, is plugin `0.4.0`, which works with `0.11.x` and `0.13.x`.
+An empty `plugin-version`, with no `plugin-path` or `Scan.toml` path, is plugin `1.0.0-alpha.1` for scan tool `1.0.0` and later, and plugin `0.4.0` for `0.11.x` and `0.13.x`.
 
 ### Pre-releases from Ballerina DEV Central
 

@@ -267,11 +267,23 @@ fetch_latest_ballerina_version() {
 MIN_SONAR_PLUGIN_VERSION="0.3.0"
 SONAR_PLUGIN_URL="https://maven.pkg.github.com/ballerina-platform/sonar-ballerina/io/ballerina/sonar/sonar-platform-plugin/{version}/sonar-platform-plugin-{version}.jar"
 
-# The plugin version used when none is given. It works with both supported scan tool lines.
+# The plugin version used when none is given and the scan tool is a 0.x version.
 DEFAULT_SONAR_PLUGIN_VERSION="0.4.0"
+# The plugin version used when none is given and the scan tool is 1.0.0 or later.
+DEFAULT_SONAR_PLUGIN_VERSION_1X="1.0.0-alpha.1"
+
+# Prints the plugin version used when none is given, for scan tool version $1 (empty when unknown).
+default_sonar_plugin_version() {
+  if [ -n "${1:-}" ] && version_ge "${1%%-*}" 1.0.0; then
+    echo "$DEFAULT_SONAR_PLUGIN_VERSION_1X"
+  else
+    echo "$DEFAULT_SONAR_PLUGIN_VERSION"
+  fi
+}
 
 # Known plugin versions, newest first, and the SHA-256 a download must match.
 SONAR_PLUGINS="\
+1.0.0-alpha.1 6f9bb0041379f0a70bf82576383abac424d947b3810ea0a1a2777bc2a5de7029
 0.4.0 7d0502ab66443f702c0e8a3e0b2a7a5c92a36f520eb772ea247475bf8d27a266
 0.3.1 960eb1fb237864c6044be59ade5d10484881cbf78f328ae3df1756830d9cb1f6
 0.3.0 b1e962ecc2e5337d92f7a8043089f40e1f284f2133328835d6c4987322ea98a5
