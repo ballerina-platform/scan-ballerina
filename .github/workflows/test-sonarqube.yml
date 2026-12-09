@@ -267,6 +267,10 @@ jobs:
 
   sonarqube-remote-plugin:
     name: SonarQube plugin from an https URL in Scan.toml
+    # TODO(#30): off unless the repository variable RUN_PLUGIN_SERVER_CHECK_TESTS is true, because plugin 1.0.0
+    # checks the server's plugins before it runs SonarScanner and stops at the fake host (sonar-ballerina#43).
+    # Re-enable it before the v1.0.0 GA.
+    if: vars.RUN_PLUGIN_SERVER_CHECK_TESTS == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -357,6 +361,10 @@ jobs:
 
   sonarqube-plugin-version:
     name: SonarQube plugin version
+    # TODO(#30): off unless the repository variable RUN_PLUGIN_SERVER_CHECK_TESTS is true, because plugin 1.0.0
+    # checks the server's plugins before it runs SonarScanner and stops at the fake host (sonar-ballerina#43).
+    # Re-enable it before the v1.0.0 GA.
+    if: vars.RUN_PLUGIN_SERVER_CHECK_TESTS == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -419,6 +427,10 @@ jobs:
   # bal scan 1.0.0, the oldest supported scan tool, gets the default platform plugin.
   sonarqube-oldest-tool:
     name: SonarQube plugin for the oldest scan tool
+    # TODO(#30): off unless the repository variable RUN_PLUGIN_SERVER_CHECK_TESTS is true, because plugin 1.0.0
+    # checks the server's plugins before it runs SonarScanner and stops at the fake host (sonar-ballerina#43).
+    # Re-enable it before the v1.0.0 GA.
+    if: vars.RUN_PLUGIN_SERVER_CHECK_TESTS == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -545,6 +557,10 @@ jobs:
 
   sonarqube-platform-project-key:
     name: SonarQube project key at the platform level for one package
+    # TODO(#30): off unless the repository variable RUN_PLUGIN_SERVER_CHECK_TESTS is true, because plugin 1.0.0
+    # checks the server's plugins before it runs SonarScanner and stops at the fake host (sonar-ballerina#43).
+    # Re-enable it before the v1.0.0 GA.
+    if: vars.RUN_PLUGIN_SERVER_CHECK_TESTS == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
