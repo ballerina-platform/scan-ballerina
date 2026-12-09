@@ -94,11 +94,13 @@ jobs:
           # The error each step must report, by step ID, which is also its category.
           EXPECTED: |
             {
-              "old-tool-version": "tool-version is 0.10.0, which is not supported",
-              "old-ballerina-version": "ballerina-version is 2201.11.0, but bal scan 0.11.1 and later need Ballerina 2201.12.0 or later",
-              "mismatched-versions": "ballerina-version is 2201.12.0, but bal scan 0.13.0 needs Ballerina 2201.13.0 or later",
-              "unsupported-tool-version": "tool-version is 0.12.0, which is not supported",
-              "latest-tool-version": "ballerina-version is 2201.12.0, but the latest bal scan"
+              "old-tool-version": "tool-version is 0.14.0, but this version of the action supports bal scan 1.0.0 and later only. Use ballerina-platform/scan-ballerina@v0 for bal scan 0.14.0",
+              "old-ballerina-version": "ballerina-version is 2201.11.0, but bal scan 1.0.0 and later need Ballerina 2201.12.0 or later",
+              "mismatched-versions": "ballerina-version is 2201.12.0, but bal scan 1.1.0 needs Ballerina 2201.13.0 or later",
+              "unsupported-tool-version": "tool-version is 1.0.0-alpha.1, which is not supported",
+              "latest-tool-version": "ballerina-version is 2201.12.0, but the latest bal scan",
+              "central-picked-tool": "as the latest version compatible with Ballerina 2201.13.5, but this version of the action supports bal scan 1.0.0 and later only. Use ballerina-platform/scan-ballerina@v0 for bal scan 0.",
+              "central-latest-tool": "tool-version is latest, which Ballerina Central resolved to bal scan 0."
             }
         run: |
           set -euo pipefail
@@ -163,7 +165,7 @@ jobs:
               "project-key-twice": "platform-config.sonarqube.project-key is set at the platform level and in the packages item 'test/projects/multi/orders'",
               "http-host": "platform-config.sonarqube.host-url must be an https URL",
               "unmatched-package": "has the path 'test/projects/missing', which matches no scanned package",
-              "old-plugin-version": "platform-config.sonarqube.plugin-version is 0.2.0, but the oldest supported version is 0.3.0"
+              "old-plugin-version": "platform-config.sonarqube.plugin-version is 0.4.0, but the oldest supported version is 1.0.0-alpha.1. Set 1.0.0-alpha.1 or later, or leave it out to use the default version 1.0.0-alpha.1. Use ballerina-platform/scan-ballerina@v0 for plugin 0.4.0"
             }
         run: |
           set -euo pipefail

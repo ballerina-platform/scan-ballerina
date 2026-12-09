@@ -7,8 +7,7 @@
 # the job needs no Java or scanner setup step. Its zip, downloaded or restored from the Actions
 # cache, is verified against the checksum this release pins, and so is a known platform plugin version.
 #
-# Inputs (environment): SCAN_WORK_DIR, GITHUB_TOKEN, SCAN_TOOL_VERSION (the installed scan tool, which picks the
-# default platform plugin)
+# Inputs (environment): SCAN_WORK_DIR, GITHUB_TOKEN
 # (reads the plugin from GitHub Packages), CATEGORY.
 # Writes: "plugin-file", and the resolved default plugin, into each item of
 # $SCAN_WORK_DIR/sonarqube.json.
@@ -41,6 +40,8 @@ plugin_version_file() {
     [ -n "$version" ] || version="$(sed -n 's:.*<latest>\(.*\)</latest>.*:\1:p' "$metadata" | head -n1)"
     [ -n "$version" ] || die "Could not read the latest SonarQube platform plugin version from GitHub Packages." >&2
     echo "Latest SonarQube platform plugin: $version" >&2
+    version_ge "$version" "$MIN_SONAR_PLUGIN_VERSION" \
+      || die "$(old_sonar_plugin_message "$version" "The latest SonarQube platform plugin")" >&2
   fi
   local file="$CACHE/sonar-platform-plugin-$version.jar" expected actual
   if [ ! -f "$file" ]; then
@@ -56,7 +57,7 @@ plugin_version_file() {
       die "Version $version of the SonarQube platform plugin has the SHA-256 $actual, but $expected was expected." >&2
     fi
   else
-    log_warning "This release of the action does not know version $version of the SonarQube platform plugin, so the download is not verified. Leave plugin-version out to use the verified default version $(default_sonar_plugin_version "${SCAN_TOOL_VERSION:-}")." >&2
+    log_warning "This release of the action does not know version $version of the SonarQube platform plugin, so the download is not verified. Leave plugin-version out to use the verified default version $DEFAULT_SONAR_PLUGIN_VERSION." >&2
   fi
   printf '%s' "$file"
 }
@@ -79,7 +80,7 @@ while IFS= read -r settings; do
   value="$(jq -r '.plugin.value' <<< "$settings")"
   case "$kind" in
     default)
-      value="$(default_sonar_plugin_version "${SCAN_TOOL_VERSION:-}")"
+      value="$DEFAULT_SONAR_PLUGIN_VERSION"
       echo "Default SonarQube platform plugin: $value"
       settings="$(jq -c --arg v "$value" '.plugin = {kind: "version", value: $v}' <<< "$settings")"
       file="$(plugin_version_file "$value")"

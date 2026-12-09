@@ -100,7 +100,7 @@ if [ -n "$TOOL_VERSION" ] && [ "$TOOL_VERSION" != latest ]; then
   if [[ ! "$TOOL_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
     error "tool-version must be empty, latest or a version such as $NEWEST_LINE_TOOL_VERSION, got '$TOOL_VERSION'."
   elif ! tool_supported "$TOOL_VERSION"; then
-    error "tool-version is $TOOL_VERSION, which is not supported. The action supports $(supported_tool_versions). Set one of these, or leave it empty to use the latest version compatible with the Ballerina version."
+    error "$(unsupported_tool_message "$TOOL_VERSION" "tool-version is $TOOL_VERSION")"
   fi
 fi
 BALLERINA_VERSION="$(trim "${BALLERINA_VERSION:-}")"
@@ -247,7 +247,7 @@ elif selected sonarqube; then
   while IFS=$'\t' read -r where v; do
     [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || continue
     version_ge "$v" "$MIN_SONAR_PLUGIN_VERSION" \
-      || error "$where.plugin-version is $v, but the oldest supported version is $MIN_SONAR_PLUGIN_VERSION. Set $MIN_SONAR_PLUGIN_VERSION or later, or leave it out to use the default version for the scan tool."
+      || error "$(old_sonar_plugin_message "$v" "$where.plugin-version")"
   done < <(jq -r '.sonarqube // {} | select(type == "object")
     | (["platform-config.sonarqube", ."plugin-version"]),
       (.packages // [] | select(type == "array") | to_entries[] | select(.value | type == "object")

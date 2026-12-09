@@ -6,6 +6,12 @@ on:
 permissions:
   contents: read
 
+# TODO: Remove at the release of bal scan 1.0.0 and 1.1.0 to Ballerina Central. Until then they are
+# only on Ballerina DEV Central, which the action and bal use with this set. Steps that check the
+# errors for Ballerina Central override it.
+env:
+  BALLERINA_DEV_CENTRAL: true
+
 jobs:
   # Neither version is given, so the latest Ballerina and the latest compatible scan tool are used.
   latest-versions:
@@ -33,7 +39,10 @@ jobs:
           TOOL="$(bash .github/scripts/active-scan-tool.sh)"
           echo "Ballerina $BAL, bal scan $TOOL"
           at_least "$BAL" 2201.13.0 || fail "Ballerina $BAL is older than 2201.13.0"
-          at_least "$TOOL" 0.13.0 || fail "bal scan $TOOL is older than 0.13.0"
+          at_least "$TOOL" 1.1.0 || fail "bal scan $TOOL is older than 1.1.0"
+          # The scan tool came from DEV Central, which BALLERINA_DEV_CENTRAL on the workflow selects.
+          [ -s "$RUNNER_TEMP/scan-ballerina-tools/dev-central-scan-tool-for-ballerina-$BAL" ] \
+            || fail "DEV Central must pick the scan tool: $(ls "$RUNNER_TEMP/scan-ballerina-tools")"
 
   compatible-versions:
     name: Compatible Ballerina and scan tool versions
@@ -46,7 +55,7 @@ jobs:
         uses: ./
         with:
           ballerina-version: 2201.13.5
-          tool-version: 0.13.0
+          tool-version: 1.1.0
           paths: test/projects/single
           artifacts: true
 
@@ -65,7 +74,7 @@ jobs:
           [ "$TOTAL" -gt 0 ] || fail "total-count is '$TOTAL', expected findings"
           [ -f "$SARIF_FILE" ] || fail "sarif-file '$SARIF_FILE' does not exist"
           bal version | grep -q '^Ballerina 2201\.13\.5 ' || fail "Ballerina 2201.13.5 is not the installed version"
-          [ "$(bash .github/scripts/active-scan-tool.sh)" = 0.13.0 ] || fail "bal scan 0.13.0 is not the active tool version"
+          [ "$(bash .github/scripts/active-scan-tool.sh)" = 1.1.0 ] || fail "bal scan 1.1.0 is not the active tool version"
 
       # Only ballerina-version is given, so the latest scan tool compatible with it is installed.
       - name: Scan with the latest compatible scan tool
@@ -88,10 +97,9 @@ jobs:
           bal version | grep -q '^Ballerina 2201\.13\.5 ' || fail "Ballerina 2201.13.5 is not the installed version"
           TOOL="$(bash .github/scripts/active-scan-tool.sh)"
           echo "bal scan $TOOL"
-          at_least "$TOOL" 0.13.0 || fail "bal scan $TOOL is older than 0.13.0"
+          at_least "$TOOL" 1.1.0 || fail "bal scan $TOOL is older than 1.1.0"
 
-  # The oldest supported pair: Ballerina 2201.12.0, for which Central picks bal scan 0.11.1 or a
-  # later 0.11.x, or 1.0.x once it is released.
+  # The oldest supported pair: Ballerina 2201.12.0, for which Central picks bal scan 1.0.x.
   oldest-versions:
     name: Oldest Ballerina and scan tool versions
     runs-on: ubuntu-latest
@@ -121,16 +129,15 @@ jobs:
           [ "$TOTAL" -gt 0 ] || fail "total-count is '$TOTAL', expected findings"
           bal version | grep -q '^Ballerina 2201\.12\.0 ' || fail "Ballerina 2201.12.0 is not the installed version"
           TOOL="$(bash .github/scripts/active-scan-tool.sh)"
-          [[ "$TOOL" =~ ^(0\.11|1\.0)\.[0-9]+$ ]] && [ "$TOOL" != 0.11.0 ] || fail "bal scan $TOOL is active, expected 0.11.1 or a later 0.11.x, or 1.0.x"
+          [[ "$TOOL" =~ ^1\.0\.[0-9]+$ ]] || fail "bal scan $TOOL is active, expected 1.0.x"
           jq -e --arg v "$TOOL" '.runs[0].tool.driver.semanticVersion == $v' "$SARIF_FILE" > /dev/null \
             || fail "The SARIF file was not written by bal scan $TOOL"
           jq -e 'any(.runs[0].results[]; .ruleId == "ballerina:1")' "$SARIF_FILE" > /dev/null \
             || fail "The checkpanic finding (ballerina:1) is missing"
-          # bal scan 0.11.x sets no rule kind, so it is taken from each rule's level. 1.0.x sets it.
           jq -e '.runs[0].tool.driver.rules | length > 0 and all(.properties.ruleKind | IN("BUG", "VULNERABILITY", "CODE_SMELL"))' \
             "$SARIF_FILE" > /dev/null || fail "Every rule must have a ruleKind"
 
-      # The SARIF pass leaves [[platform]] entries in place, so bal scan 0.11.x must still write its
+      # The SARIF pass leaves [[platform]] entries in place, so bal scan 1.0.x must still write its
       # report while one is active.
       - name: Scan a package with a [[platform]] entry
         id: platform
@@ -150,7 +157,7 @@ jobs:
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
           [ "$RESULT" = passed ] || fail "result is '$RESULT', expected passed"
-          [ -f "$SARIF_FILE" ] || fail "No SARIF file, although bal scan 0.11.x uses a [[platform]] entry only when --platforms names it"
+          [ -f "$SARIF_FILE" ] || fail "No SARIF file, although bal scan uses a [[platform]] entry only when --platforms names it"
           [ "$TOTAL" -gt 0 ] || fail "total-count is '$TOTAL', expected the checkpanic finding"
           [ -z "$(git status --porcelain -- test)" ] || fail "The scan left changes in test: $(git status --porcelain -- test)"
 
@@ -181,38 +188,6 @@ jobs:
           WORK="$(ls -d "$RUNNER_TEMP"/scan-ballerina-workspace-*)"
           [ -z "$(ls -A "$WORK/logs")" ] || fail "No package must be scanned when a workspace fails"
 
-  # BALLERINA_DEV_CENTRAL on the step that uses the action reaches its scripts, which ask DEV Central
-  # for the scan tool, and bal, which pulls it from there.
-  dev-central:
-    name: Scan tool from Ballerina DEV Central
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Scan
-        id: scan
-        uses: ./
-        env:
-          BALLERINA_DEV_CENTRAL: true
-        with:
-          ballerina-version: 2201.13.5
-          paths: test/projects/single
-
-      - name: Check that the scan tool came from DEV Central
-        shell: bash
-        env:
-          RESULT: ${{ steps.scan.outputs.result }}
-        run: |
-          set -euo pipefail
-          fail() { echo "::error::$1"; exit 1; }
-          [ "$RESULT" = passed ] || fail "result is '$RESULT', expected passed"
-          CACHE="$RUNNER_TEMP/scan-ballerina-tools"
-          PICKED="$(cat "$CACHE/dev-central-scan-tool-for-ballerina-2201.13.5")" \
-            || fail "The version DEV Central picked was not kept in the tool cache: $(ls "$CACHE")"
-          [ ! -e "$CACHE/scan-tool-for-ballerina-2201.13.5" ] || fail "Ballerina Central must not be asked for the scan tool"
-          ACTIVE="$(bash .github/scripts/active-scan-tool.sh)"
-          [ "$ACTIVE" = "$PICKED" ] || fail "bal scan $ACTIVE is active, expected $PICKED, the version DEV Central picked"
-
   version-selection:
     name: Ballerina and scan tool version selection
     runs-on: ubuntu-latest
@@ -221,13 +196,14 @@ jobs:
 
       # Versions below the minimums, and a Ballerina older than the given scan tool needs, are
       # rejected before Ballerina or the scan tool is installed.
+      # Scan tool 0.x is left to the v0 line of the action.
       - name: Scan tool version below the minimum
         id: old-tool-version
         continue-on-error: true
         uses: ./
         with:
           ballerina-version: 2201.13.5
-          tool-version: 0.10.0
+          tool-version: 0.14.0
           paths: test/projects/single
           category: old-tool-version
 
@@ -247,18 +223,18 @@ jobs:
         uses: ./
         with:
           ballerina-version: 2201.12.0
-          tool-version: 0.13.0
+          tool-version: 1.1.0
           paths: test/projects/single
           category: mismatched-versions
 
-      # 0.12.x lies between the two supported lines.
+      # A pre-release of a line's first version is not supported.
       - name: Unsupported scan tool version
         id: unsupported-tool-version
         continue-on-error: true
         uses: ./
         with:
           ballerina-version: 2201.13.5
-          tool-version: 0.12.0
+          tool-version: 1.0.0-alpha.1
           paths: test/projects/single
           category: unsupported-tool-version
 
@@ -273,6 +249,31 @@ jobs:
           paths: test/projects/single
           category: latest-tool-version
 
+      # TODO: Remove at the release of bal scan 1.0.0 and 1.1.0 to Ballerina Central, which has
+      # only scan tool 0.x until then: an empty tool-version and latest resolve to 0.x there.
+      - name: Scan tool 0.x picked by Ballerina Central
+        id: central-picked-tool
+        continue-on-error: true
+        uses: ./
+        env:
+          BALLERINA_DEV_CENTRAL: false
+        with:
+          ballerina-version: 2201.13.5
+          paths: test/projects/single
+          category: central-picked-tool
+
+      - name: Scan tool 0.x as the latest on Ballerina Central
+        id: central-latest-tool
+        continue-on-error: true
+        uses: ./
+        env:
+          BALLERINA_DEV_CENTRAL: false
+        with:
+          ballerina-version: 2201.13.5
+          tool-version: latest
+          paths: test/projects/single
+          category: central-latest-tool
+
       - name: Check that the steps failed before installing anything
         shell: bash
         env:
@@ -281,7 +282,8 @@ jobs:
           set -euo pipefail
           FAILURES=0
           fail() { echo "::error::$1"; FAILURES=$((FAILURES + 1)); }
-          for id in old-tool-version old-ballerina-version mismatched-versions unsupported-tool-version latest-tool-version; do
+          for id in old-tool-version old-ballerina-version mismatched-versions unsupported-tool-version latest-tool-version \
+            central-picked-tool central-latest-tool; do
             outcome="$(jq -r --arg id "$id" '.[$id].outcome' <<< "$STEPS")"
             result="$(jq -r --arg id "$id" '.[$id].outputs.result // ""' <<< "$STEPS")"
             sarif="$(jq -r --arg id "$id" '.[$id].outputs["sarif-file"] // ""' <<< "$STEPS")"
@@ -292,7 +294,7 @@ jobs:
           ! command -v bal > /dev/null || fail "Ballerina must not be installed when a version is below the minimum"
           [ "$FAILURES" -eq 0 ] || exit 1
 
-      # A Ballerina older than bal scan 0.13.0 needs is on the path, as on a runner with an old Ballerina.
+      # A Ballerina older than bal scan 1.1.0 needs is on the path, as on a runner with an old Ballerina.
       - name: Set up an old Ballerina
         uses: ballerina-platform/setup-ballerina@585120e3f0e540bf127376ee6e75d39e8ce6aaa4 # v1.1.5
         with:
@@ -304,7 +306,7 @@ jobs:
         id: compatible-bal-on-path
         uses: ./
         with:
-          tool-version: 0.11.1
+          tool-version: 1.0.0
           paths: test/oldest-ballerina
           category: compatible-bal-on-path
 
@@ -322,7 +324,7 @@ jobs:
           jq -e 'any(.runs[0].results[]; .ruleId == "ballerina:1")' "$SARIF_FILE" > /dev/null \
             || fail "The checkpanic finding (ballerina:1) is missing"
           bal version | grep -q '^Ballerina 2201\.12\.0 ' || fail "Ballerina 2201.12.0 on the path must be used"
-          [ "$(bash .github/scripts/active-scan-tool.sh)" = 0.11.1 ] || fail "bal scan 0.11.1 is not the active tool version"
+          [ "$(bash .github/scripts/active-scan-tool.sh)" = 1.0.0 ] || fail "bal scan 1.0.0 is not the active tool version"
 
       # Only tool-version is given, and the bal on the path is too old for it, so the latest
       # Ballerina is installed.
@@ -330,7 +332,7 @@ jobs:
         id: old-bal-on-path
         uses: ./
         with:
-          tool-version: 0.13.0
+          tool-version: 1.1.0
           paths: test/projects/single
           category: old-bal-on-path
 
@@ -345,7 +347,7 @@ jobs:
           [ "$RESULT" = passed ] || fail "result is '$RESULT', expected passed"
           BAL="$(bal version | sed -n 's/^Ballerina \([0-9][^ ]*\).*/\1/p')"
           at_least "$BAL" 2201.13.0 || fail "Ballerina $BAL is on the path, expected the latest Ballerina"
-          [ "$(bash .github/scripts/active-scan-tool.sh)" = 0.13.0 ] || fail "bal scan 0.13.0 is not the active tool version"
+          [ "$(bash .github/scripts/active-scan-tool.sh)" = 1.1.0 ] || fail "bal scan 1.1.0 is not the active tool version"
 
       # The latest Ballerina is on the path, so the version asked for must still be installed. It is
       # the oldest Ballerina the scan tool supports.
@@ -354,7 +356,7 @@ jobs:
         uses: ./
         with:
           ballerina-version: 2201.13.0
-          tool-version: 0.13.0
+          tool-version: 1.1.0
           paths: test/projects/single
           category: other-ballerina
 
@@ -373,8 +375,8 @@ jobs:
       - name: Make another scan tool version active
         shell: bash
         run: |
-          bal tool pull scan:0.11.0
-          bal tool use scan:0.11.0
+          bal tool pull scan:1.0.0
+          bal tool use scan:1.0.0
 
       - name: Scan with the latest compatible scan tool
         id: pulled-pick
@@ -393,13 +395,13 @@ jobs:
           fail() { echo "::error::$1"; exit 1; }
           at_least() { [ "$(printf '%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }
           [ "$RESULT" = passed ] || fail "result is '$RESULT', expected passed"
-          PICKED="$(cat "$RUNNER_TEMP/scan-ballerina-tools/scan-tool-for-ballerina-2201.13.2")" \
+          PICKED="$(cat "$RUNNER_TEMP/scan-ballerina-tools/dev-central-scan-tool-for-ballerina-2201.13.2")" \
             || fail "The version Central picked was not kept in the tool cache"
-          at_least "$PICKED" 0.13.0 || fail "Central picked bal scan $PICKED, expected 0.13.0 or later"
+          at_least "$PICKED" 1.1.0 || fail "Central picked bal scan $PICKED, expected 1.1.0 or later"
           ACTIVE="$(bash .github/scripts/active-scan-tool.sh)"
           [ "$ACTIVE" = "$PICKED" ] || fail "bal scan $ACTIVE is active, expected $PICKED, the version Central picked"
 
-  # With both versions empty, a Ballerina on the path that runs only bal scan 0.11.x and 1.0.x is replaced.
+  # With both versions empty, a Ballerina on the path that runs only bal scan 1.0.x is replaced.
   empty-versions-old-bal:
     name: Empty versions with Ballerina 2201.12 on the path
     runs-on: ubuntu-latest
@@ -430,7 +432,7 @@ jobs:
           BAL="$(bal version | sed -n 's/^Ballerina \([0-9][^ ]*\).*/\1/p')"
           at_least "$BAL" 2201.13.0 || fail "Ballerina $BAL is on the path, expected the latest Ballerina"
           TOOL="$(bash .github/scripts/active-scan-tool.sh)"
-          at_least "$TOOL" 0.13.0 || fail "bal scan $TOOL is active, expected 0.13.0 or later"
+          at_least "$TOOL" 1.1.0 || fail "bal scan $TOOL is active, expected 1.1.0 or later"
 
   # latest is the latest release of each, even when the bal on the path can run every scan tool.
   latest-keyword:
@@ -461,9 +463,10 @@ jobs:
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
           [ "$RESULT" = passed ] || fail "result is '$RESULT', expected passed"
-          # The Central API the action and setup-ballerina resolve latest from.
+          # The Central APIs the action and setup-ballerina resolve latest from: Ballerina from
+          # Ballerina Central, and the scan tool from DEV Central, which this workflow selects.
           LATEST_BAL="$(curl -fsSL 'https://api.central.ballerina.io/2.0/update-tool/distributions/latest?version=2201.0.0' | jq -r '.major')"
-          LATEST_TOOL="$(curl -fsSL https://api.central.ballerina.io/2.0/registry/packages/ballerina/tool_scan \
+          LATEST_TOOL="$(curl -fsSL https://api.dev-central.ballerina.io/2.0/registry/packages/ballerina/tool_scan \
             | jq -r '.[]' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)"
           echo "Latest: Ballerina $LATEST_BAL, bal scan $LATEST_TOOL"
           bal version | grep -q "^Ballerina ${LATEST_BAL//./\\.} " || fail "Ballerina $LATEST_BAL is not the installed version"

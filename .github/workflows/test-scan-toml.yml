@@ -6,6 +6,11 @@ on:
 permissions:
   contents: read
 
+# TODO: Remove at the release of bal scan 1.0.0 and 1.1.0 to Ballerina Central. Until then they are
+# only on Ballerina DEV Central, which the action and bal use with this set.
+env:
+  BALLERINA_DEV_CENTRAL: true
+
 jobs:
   # The packages in test/restore have Scan.toml files with [[platform]] entries, sub-tables, odd
   # spacing and no final newline. The SARIF scan must leave them as they are, and the SonarQube scan
@@ -45,7 +50,7 @@ jobs:
           platforms: sonarqube
           platform-config: |
             sonarqube:
-              plugin-version: 0.3.0
+              plugin-version: 1.0.0-alpha.1
               host-url: https://sonarqube.example.invalid
               token: dummy-token
               project-key: restore
@@ -108,7 +113,7 @@ jobs:
           mkdir -p "$DIR/www"
           cd "$DIR"
           curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -o www/sonar-platform-plugin.jar \
-            https://maven.pkg.github.com/ballerina-platform/sonar-ballerina/io/ballerina/sonar/sonar-platform-plugin/0.3.0/sonar-platform-plugin-0.3.0.jar
+            https://maven.pkg.github.com/ballerina-platform/sonar-ballerina/io/ballerina/sonar/sonar-platform-plugin/1.0.0-alpha.1/sonar-platform-plugin-1.0.0-alpha.1.jar
           printf '%s\n' '[rule]' 'exclude = ["ballerina:1"]' '' '[[platform]]' 'name = "sonarqube"' \
             'path = "https://localhost:8443/sonar-platform-plugin.jar"' > www/Scan.toml
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
