@@ -4,6 +4,10 @@
 
 # Scan Ballerina
 
+<!-- TODO(GA): remove this note when v1.0.0 is released and the v1 tag exists. -->
+> [!IMPORTANT]
+> `v1` is in alpha, and the `v1` tag does not exist yet, so `@v1` in the examples below does not resolve until `v1.0.0` is released. Use `@v0` for production. To test `v1`, pin `@v1.0.0-alpha.1` and set `BALLERINA_DEV_CENTRAL: true`, since `bal scan` `1.0.0` and `1.1.0` are only on Ballerina DEV Central for now. See [#29](https://github.com/ballerina-platform/scan-ballerina/issues/29).
+
 GitHub Action that runs [`bal scan`](https://ballerina.io/learn/scan-tool/) on the Ballerina packages in a repository and sends the findings to the code scanning tool you use: GitHub code scanning, SonarQube, or any other platform that reads SARIF.
 
 The action installs Ballerina and the scan tool, scans every package, and merges the reports into one SARIF 2.1.0 file with paths relative to the repository root. It leaves your files as they were: any file it changes during a scan is restored when that scan ends.
