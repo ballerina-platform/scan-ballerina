@@ -6,7 +6,7 @@
       "tool": {
         "driver": {
           "name": "Ballerina Scan Tool",
-          "semanticVersion": "0.12.0",
+          "semanticVersion": "1.1.0",
           "rules": [
             {"id": "ballerina:2", "shortDescription": {"text": "Rule two"}, "defaultConfiguration": {"level": "warning"}},
             {"id": "ballerina:1", "shortDescription": {"text": "Rule one"}, "defaultConfiguration": {"level": "note"}}

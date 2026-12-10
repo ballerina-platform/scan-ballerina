@@ -9,7 +9,7 @@ GitHub Action that runs [`bal scan`](https://ballerina.io/learn/scan-tool/) on t
 The action installs Ballerina and the scan tool, scans every package, and merges the reports into one SARIF 2.1.0 file with paths relative to the repository root. It leaves your files as they were: any file it changes during a scan is restored when that scan ends.
 
 > [!NOTE]
-> `v0` is a pre-release. It tracks the latest `v0.x.y` release; pin a release tag such as `v0.1.0`, or a commit SHA, for reproducible runs. The inputs are stable. Unless `tool-version` is set, the action uses the latest scan tool compatible with the installed Ballerina, so a new scan tool release is picked up without a new action release. Set `tool-version` to keep the rule IDs, severities and findings that `include-rules`, `exclude-rules`, `fail-on-severity` and `fail-on-count` depend on fixed.
+> `v1` supports `bal scan` `1.0.0` and later. It tracks the latest `v1.x.y` release; pin a release tag such as `v1.0.0`, or a commit SHA, for reproducible runs. For `bal scan` `0.x`, use `v0`. See [Upgrading from v0](#upgrading-from-v0). The inputs are stable. Unless `tool-version` is set, the action uses the latest scan tool compatible with the installed Ballerina, so a new scan tool release is picked up without a new action release. Set `tool-version` to keep the rule IDs, severities and findings that `include-rules`, `exclude-rules`, `fail-on-severity` and `fail-on-count` depend on fixed.
 
 ## Usage
 
@@ -26,7 +26,7 @@ jobs:
       actions: read # Only needed in private repositories
     steps:
       - uses: actions/checkout@v4
-      - uses: ballerina-platform/scan-ballerina@v0
+      - uses: ballerina-platform/scan-ballerina@v1
         with:
           platforms: github-code-scanning
 ```
@@ -47,7 +47,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0 # SonarQube needs history for blame and new-code detection
-  - uses: ballerina-platform/scan-ballerina@v0
+  - uses: ballerina-platform/scan-ballerina@v1
     with:
       platforms: sonarqube
       platform-config: |
@@ -65,14 +65,14 @@ Settings left out of `platform-config` are read from the package's `sonar-projec
 steps:
   - uses: actions/checkout@v4
   - id: scan
-    uses: ballerina-platform/scan-ballerina@v0
+    uses: ballerina-platform/scan-ballerina@v1
   - run: ./upload-to-defectdojo.sh "${{ steps.scan.outputs.sarif-file }}"
 ```
 
 ### Save the SARIF file as an artifact
 
 ```yaml
-- uses: ballerina-platform/scan-ballerina@v0
+- uses: ballerina-platform/scan-ballerina@v1
   with:
     artifacts: true
 ```
@@ -84,7 +84,7 @@ Artifact names are unique within a workflow run, so give each scan in a job its 
 ### Gate on findings
 
 ```yaml
-- uses: ballerina-platform/scan-ballerina@v0
+- uses: ballerina-platform/scan-ballerina@v1
   with:
     platforms: github-code-scanning
     fail-on-severity: medium # Fail on medium or high findings
@@ -137,7 +137,7 @@ An annotation added or removed for a finding already on the default branch gets 
 Set `suppressions: false` to report every finding, as if no suppression existed, for example in an audit job:
 
 ```yaml
-- uses: ballerina-platform/scan-ballerina@v0
+- uses: ballerina-platform/scan-ballerina@v1
   with:
     platforms: github-code-scanning
     suppressions: false
@@ -148,7 +148,7 @@ See [In-source suppressions](docs/suppressions.md) for how the alerts are dismis
 ### Job summary and annotations
 
 ```yaml
-- uses: ballerina-platform/scan-ballerina@v0
+- uses: ballerina-platform/scan-ballerina@v1
   with:
     platforms: github-code-scanning
     annotations: true
@@ -168,7 +168,7 @@ Steps after a failed step do not run unless they ask to, so read the outputs fro
 
 ```yaml
 - id: scan
-  uses: ballerina-platform/scan-ballerina@v0
+  uses: ballerina-platform/scan-ballerina@v1
   with:
     platforms: github-code-scanning
     fail-on-severity: high
@@ -185,8 +185,8 @@ The action's last inner step runs even when an earlier one failed, so `result` i
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `ballerina-version` | compatible | Ballerina version to install, `2201.12.0` or later, and `2201.13.0` or later for `bal scan` `0.13.0` and later, or `latest` for the latest release. Empty uses the Ballerina already on the path if it can run the scan tool (the version `tool-version` needs, or `2201.13.0` or later when `tool-version` is empty), and installs the latest Ballerina otherwise. A version, or `latest`, is installed unless it is the one on the path. Pin a version for reproducible runs. See [Versions](#versions). |
-| `tool-version` | latest compatible | `bal scan` tool version: `0.11.1` or later of `0.11.x`, for Ballerina `2201.12.x`, or `0.13.0` or later, or `latest` for the latest release. `0.12.x` is not supported. Empty uses the latest version compatible with the Ballerina version. A version, or `latest`, that does not support the Ballerina version fails the step. See [Scan tool 0.11](#scan-tool-011) for what `0.11.x` does not support. |
+| `ballerina-version` | compatible | Ballerina version to install, `2201.12.0` or later, and `2201.13.0` or later for `bal scan` `1.1.0` and later, or `latest` for the latest release. Empty uses the Ballerina already on the path if it can run the scan tool (the version `tool-version` needs, or `2201.13.0` or later when `tool-version` is empty), and installs the latest Ballerina otherwise. A version, or `latest`, is installed unless it is the one on the path. Pin a version for reproducible runs. See [Versions](#versions). |
+| `tool-version` | latest compatible | `bal scan` tool version: `1.0.x`, for Ballerina `2201.12.x`, or `1.1.0` or later, for Ballerina `2201.13.x`, or `latest` for the latest release. A version before `1.0.0` fails the step: use `v0` of the action for it. Empty uses the latest version compatible with the Ballerina version. A version, or `latest`, that does not support the Ballerina version fails the step. See [Versions](#versions) for what each line supports, and [Pre-releases from Ballerina DEV Central](#pre-releases-from-ballerina-dev-central) to test a version before its release. |
 | `platforms` | empty | Comma separated platforms to send the findings to: `github-code-scanning`, `sonarqube`. Any other name fails the step. Empty produces the SARIF file only. |
 | `paths` | `.` | Newline or comma separated paths to scan. Every package and workspace in these paths, including their subdirectories, is scanned, and their findings are merged into one SARIF file. A path that does not exist fails the step. |
 | `exclude-paths` | empty | Newline or comma separated globs, relative to the repository root, for packages and files to leave out. A directory excludes everything below it. `*` stays within one directory and `**` crosses directories. |
@@ -235,7 +235,7 @@ The fields at the platform level are the defaults for every scanned package. An 
 | Field | Required | Description |
 | --- | --- | --- |
 | `plugin-path` | No | Platform plugin JAR, as a path relative to the repository root or an `https` URL. Overrides `path` in `Scan.toml`. Cannot be used with `plugin-version`. |
-| `plugin-version` | No | Platform plugin version to download, `0.3.0` or later, or `latest` for the latest release. Overrides `path` in `Scan.toml`. Empty, with no `plugin-path` or `Scan.toml` path, uses `0.4.0`. A version this release knows, including the one `latest` resolves to, must match the SHA-256 it pins. |
+| `plugin-version` | No | Platform plugin version to download, `1.0.0-alpha.1` or later, or `latest` for the latest release. A `0.x` version fails the step: use `v0` of the action for it. Overrides `path` in `Scan.toml`. Empty, with no `plugin-path` or `Scan.toml` path, uses `1.0.0-alpha.1`. A version this release knows, including the one `latest` resolves to, must match the SHA-256 it pins. |
 | `properties-file` | No | Properties file, relative to the repository root. Overrides `sonarProjectPropertiesPath` in `Scan.toml`. |
 | `host-url` | Yes, unless set under `packages` or in the properties file | SonarQube server URL. Must be `https`. Overrides `sonar.host.url`. |
 | `token` | Yes, unless set under `packages` | Token for submitting analyses. Pass it from a secret. |
@@ -291,12 +291,12 @@ A result without a `level` takes its rule's default level, and `warning` when th
 
 ## Versions
 
-Ballerina and the scan tool are resolved together. Each must be a supported version: Ballerina `2201.12.0` or later, plugin `0.3.0` or later, and `bal scan` from one of two lines:
+Ballerina and the scan tool are resolved together. Each must be a supported version: Ballerina `2201.12.0` or later, plugin `1.0.0-alpha.1` or later, and `bal scan` from one of these lines:
 
-- **`0.13.0` and later**, for Ballerina `2201.13.0` and later.
-- **`0.11.1` and later of `0.11.x`**, for Ballerina `2201.12.x`, which have the in-source suppressions, `--exclude-tests` and platform handling of `0.13.0`. See [Scan tool 0.11](#scan-tool-011).
+- **`1.1.0` and later**, for Ballerina `2201.13.0` and later.
+- **`1.0.x`**, for Ballerina `2201.12.x`, which has the features of `1.1.0` except workspaces and the secret rules `ballerina:13` and `ballerina:14`. A workspace in `paths` fails the step before anything is scanned.
 
-`0.12.x` and `0.11.0` have neither suppressions nor `--exclude-tests`, so they are not supported.
+`bal scan` `0.x` is supported by `v0` of the action only. See [Upgrading from v0](#upgrading-from-v0).
 
 - **A version, or `latest`,** is used as given. `latest` is the latest release, whatever the other versions are. A pair that does not work together fails before anything is installed.
 - **Empty** is resolved to a version that works with the others:
@@ -306,19 +306,34 @@ Ballerina and the scan tool are resolved together. Each must be a supported vers
 | version or `latest` | version or `latest` | Both as given, if they work together. |
 | version or `latest` | empty | That Ballerina, and the latest scan tool compatible with it. |
 | empty | version or `latest` | The Ballerina on the path if it can run that scan tool, otherwise the latest Ballerina. |
-| empty | empty | The Ballerina on the path if it is `2201.13.0` or later, which runs `bal scan` `0.13.0` and later, otherwise the latest Ballerina, and the latest scan tool compatible with it. To keep a Ballerina `2201.12.x` on the path, set `tool-version` to `0.11.1` or a later `0.11.x` version. |
+| empty | empty | The Ballerina on the path if it is `2201.13.0` or later, which runs `bal scan` `1.1.0` and later, otherwise the latest Ballerina, and the latest scan tool compatible with it. To keep a Ballerina `2201.12.x` on the path, set `tool-version` to a `1.0.x` version. |
 
-When Ballerina Central picks a scan tool the action does not support, such as `0.11.0` for Ballerina `2201.12.x` before `0.11.1` is published, the step fails before the scan tool is installed.
+When Ballerina Central picks a scan tool the action does not support, such as a `0.x` version, or `latest` resolves to one, the step fails before the scan tool is installed.
 
-An empty `plugin-version`, with no `plugin-path` or `Scan.toml` path, is plugin `0.4.0`, which works with both supported lines, `0.11.x` and `0.13.x`.
+An empty `plugin-version`, with no `plugin-path` or `Scan.toml` path, is plugin `1.0.0-alpha.1`.
 
-## Scan tool 0.11
+### Pre-releases from Ballerina DEV Central
 
-`bal scan` `0.11.1` and later of `0.11.x`, the scan tool for Ballerina `2201.12.x`, have the in-source suppressions, `--exclude-tests`, gate and platform handling of `0.13.0`, and are supported with these differences:
+Until `bal scan` `1.0.0` and `1.1.0` are released to Ballerina Central, they are only on Ballerina DEV Central. To use them, or to test any scan tool published to DEV Central before its release, set the environment variable `BALLERINA_DEV_CENTRAL` to `true` on the job or on the step that uses the action. `bal` itself reads it, so `bal tool pull` pulls the scan tool from DEV Central, and the action asks DEV Central for the scan tool versions: `latest`, the latest version compatible with the Ballerina version for an empty `tool-version`, and the Ballerina each version needs. Ballerina itself still comes from Ballerina Central, as `setup-ballerina` installs it from there, and `bal scan` runs without the variable, so the packages resolve their dependencies from Ballerina Central: DEV Central lacks many of the versions they lock. Use it only to test pre-releases.
 
-- **Severity:** rules have no severity, so the level follows the rule kind: a bug is `error` (`high`), a vulnerability is `warning` (`medium`) and a code smell is `note` (`low`). The rule kind, which `0.11.x` leaves out of the SARIF file, is taken from that level, so vulnerabilities are still tagged `security` in code scanning.
-- **Messages and help:** each finding's message is its rule's title, and rules have no CWE, OWASP or tag details.
-- **Workspaces:** Ballerina `2201.12.x` has no workspaces, and `0.11.x` cannot scan them, so a workspace in `paths` fails the step before anything is scanned, with an error that names the Ballerina or scan tool version. Use Ballerina `2201.13.0` or later with `bal scan` `0.13.0` or later, or leave the workspace out with `exclude-paths`.
+```yaml
+- uses: ballerina-platform/scan-ballerina@v1
+  env:
+    BALLERINA_DEV_CENTRAL: true
+  with:
+    ballerina-version: 2201.12.10
+    tool-version: 1.0.0
+```
+
+The answers the action keeps for the rest of the job are kept apart for each Central. `bal` keeps the scan tools it pulls from either Central in the same local repository, so on a self-hosted runner that keeps `~/.ballerina`, remove a scan tool pulled from DEV Central before using the same version from Ballerina Central.
+
+## Upgrading from v0
+
+`v1` runs `bal scan` `1.0.0` and later only, and `v0` keeps running `bal scan` `0.x`: the `v0` tag stays where it is. To upgrade, change `@v0` to `@v1`, and check these:
+
+- **Scan tool:** `tool-version` must be empty, `latest`, or `1.0.0` or later: `1.0.x` for Ballerina `2201.12.x`, or `1.1.0` or later for `2201.13.x`, which also scans workspaces. A `0.x` version fails the step with an error that names it and points to `v0`. So does an empty `tool-version` or `latest` that Ballerina Central resolves to `0.x`; until `1.0.0` and `1.1.0` are released there, the error also says to set `BALLERINA_DEV_CENTRAL` to `true`. See [Pre-releases from Ballerina DEV Central](#pre-releases-from-ballerina-dev-central).
+- **Platform plugin:** the default is `1.0.0-alpha.1`. A `plugin-version` before it, such as `0.4.0`, which was built for `bal scan` `0.x`, fails the step with an error that points to `v0`. A `plugin-path`, or a plugin `path` in `Scan.toml`, is not checked, so point it to a `1.x` plugin.
+- **Ballerina:** `2201.12.0` or later, as for `v0`.
 
 ## Failure behaviour
 
@@ -329,8 +344,8 @@ Findings never fail the step unless you set `fail-on-severity`. Problems with th
 | Invalid input, or a path that does not exist | Fails before packages are searched or anything but `yq` is downloaded |
 | Missing or invalid SonarQube settings, missing or duplicate project keys, a `packages` item that matches no package or repeats a path, or a workspace with `sonarqube` | Fails after packages are found, before anything is downloaded |
 | No package found | Passes with a warning, result `skipped` |
-| A workspace with Ballerina older than `2201.13.0` or `bal scan` `0.11.x` | Fails before the tools are installed, or, when Ballerina Central cannot resolve a version, before any package is scanned |
-| A `tool-version` that is not supported, such as `0.12.0`, or a Ballerina for which Ballerina Central picks one | Fails before the scan tool is installed |
+| A workspace with Ballerina older than `2201.13.0`, or `bal scan` `1.0.x` | Fails before the tools are installed, or, when Ballerina Central cannot resolve a version, before any package is scanned |
+| A `tool-version` that is not supported, such as `0.14.0` or `1.0.0-alpha.1`, or a Ballerina for which Ballerina Central picks one, or a `plugin-version` before `1.0.0-alpha.1` | Fails before the scan tool is installed. An error for a `0.x` scan tool or plugin points to `v0` of the action |
 | A package without `Dependencies.toml` | `bal scan` fails it, so it fails as below, with the error of `bal scan` in the annotations and the job summary. See [`Scan.toml`](#scantoml) |
 | `bal scan` fails for a package | The other packages are still scanned, then the step fails without a SARIF file |
 | SonarQube is unreachable or rejects the analysis of a package | The other packages are still scanned, the SARIF file is produced and sent to the other platforms, then the step fails with result `error` |

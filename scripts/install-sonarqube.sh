@@ -40,6 +40,8 @@ plugin_version_file() {
     [ -n "$version" ] || version="$(sed -n 's:.*<latest>\(.*\)</latest>.*:\1:p' "$metadata" | head -n1)"
     [ -n "$version" ] || die "Could not read the latest SonarQube platform plugin version from GitHub Packages." >&2
     echo "Latest SonarQube platform plugin: $version" >&2
+    version_ge "$version" "$MIN_SONAR_PLUGIN_VERSION" \
+      || die "$(old_sonar_plugin_message "$version" "The latest SonarQube platform plugin")" >&2
   fi
   local file="$CACHE/sonar-platform-plugin-$version.jar" expected actual
   if [ ! -f "$file" ]; then

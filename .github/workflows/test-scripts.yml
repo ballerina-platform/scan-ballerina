@@ -50,25 +50,6 @@ jobs:
           diff -u test/sarif/expected.sarif <(jq -S . "$WORK/golden.sarif")
           diff -u test/sarif/expected-findings.json <(jq -S . "$WORK/findings.json")
 
-      # test/sarif/legacy holds a report of bal scan 0.11.0, which sets no rule kind, help or full
-      # description, and takes each rule's level from its kind.
-      - name: Merge a bal scan 0.11.0 report
-        shell: bash
-        run: |
-          set -euo pipefail
-          fail() { echo "::error::$1"; exit 1; }
-          WORK="$RUNNER_TEMP/sarif-legacy"
-          mkdir -p "$WORK"
-          cp -r test/sarif/legacy/units.json test/sarif/legacy/reports "$WORK/"
-          SCAN_WORK_DIR="$WORK" EXCLUDE_PATHS= CATEGORY=legacy bash scripts/merge-sarif.sh
-          RULES="$(jq -c '.runs[0].tool.driver.rules | map({key: .id, value: [.properties.ruleKind, (.properties.tags // [])]}) | from_entries' "$WORK/legacy.sarif")"
-          [ "$RULES" = '{"ballerina/example:1":["VULNERABILITY",["security"]],"ballerina/example:2":["BUG",[]],"ballerina:1":["CODE_SMELL",["maintainability"]]}' ] \
-            || fail "Each rule's kind must be taken from its level: $RULES"
-          jq -e '.runs[0].tool.driver.rules | all(.help.markdown | contains("- **Type:** "))' "$WORK/legacy.sarif" > /dev/null \
-            || fail "Each rule's help must name its type"
-          [ "$(jq -c '[.[] | .severity]' "$WORK/findings.json")" = '["low","medium","high"]' ] \
-            || fail "The severities must follow the levels: $(jq -c . "$WORK/findings.json")"
-
       # A result may name its file only by artifactLocation.index. It must get the artifact's path,
       # and exclude-paths must apply to it.
       - name: Merge a report whose results name their file by index only
@@ -98,7 +79,7 @@ jobs:
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
           HELP="$(jq -n '{version: "2.1.0", runs: [{
-            tool: {driver: {name: "Ballerina Scan Tool", semanticVersion: "0.14.0", rules: [{
+            tool: {driver: {name: "Ballerina Scan Tool", semanticVersion: "1.1.0", rules: [{
               id: "ballerina/http:1", shortDescription: {text: "Avoid it"}, helpUri: "https://example.com/rule",
               properties: {ruleKind: "VULNERABILITY", tags: ["external/cwe/cwe-079", "external/owasp/owasp-a05-2025", "injection"]}}]}},
             results: []}]}' | jq -s -r -f scripts/merge-sarif.jq | jq -r '.runs[0].tool.driver.rules[0].help.markdown')"
@@ -646,8 +627,8 @@ jobs:
           [ "$(payload /comments/961)" = "$(printf '%s\n%s' '<!-- scan-ballerina:suppression-change:bal-scan:removed -->' 'This suppression change no longer applies, as of 0123456.')" ] \
             || fail "Expected 961 to say it no longer applies, got: $(payload /comments/961)"
 
-  # The supported scan tools are 0.13.0 and later, and the 0.11.x backport of its features from
-  # 0.11.1 for Ballerina 2201.12.x. 0.12.x has neither suppressions nor --exclude-tests.
+  # The supported scan tools are 1.0.x, for Ballerina 2201.12.x, and 1.1.0 and later, for 2201.13.x.
+  # Scan tool 0.x is left to the v0 line of the action.
   scan-tool-support:
     name: Scan tool support
     runs-on: ubuntu-latest
@@ -660,27 +641,269 @@ jobs:
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
           source scripts/lib.sh
-          for v in 0.11.1 0.11.2 0.13.0 0.13.1 0.14.0 1.0.0; do
+          for v in 1.0.0 1.0.1-rc1 1.0.5 1.1.0 1.1.3 1.2.0 2.0.0; do
             tool_supported "$v" || fail "bal scan $v must be supported"
           done
-          for v in 0.10.0 0.11.0 0.11.1-alpha 0.12.0-rc1 0.12.0 0.12.5 0.13.0-alpha; do
+          # Scan tool 0.x is left to the v0 line of the action, and pre-releases of a line's first version are not supported.
+          for v in 0.10.0 0.11.1 0.12.0 0.13.0 0.14.0 0.99.0 1.0.0-alpha.1 1.1.0-alpha; do
             ! tool_supported "$v" || fail "bal scan $v must not be supported"
           done
-          [ "$MIN_TOOL_VERSION $MIN_BALLERINA_VERSION" = "0.11.1 2201.12.0" ] || fail "The oldest supported pair is $MIN_TOOL_VERSION and $MIN_BALLERINA_VERSION"
-          [ "$NEWEST_LINE_TOOL_VERSION $NEWEST_LINE_BALLERINA_VERSION" = "0.13.0 2201.13.0" ] \
+          [ "$MIN_TOOL_VERSION $MIN_BALLERINA_VERSION" = "1.0.0 2201.12.0" ] || fail "The oldest supported pair is $MIN_TOOL_VERSION and $MIN_BALLERINA_VERSION"
+          [ "$NEWEST_LINE_TOOL_VERSION $NEWEST_LINE_BALLERINA_VERSION" = "1.1.0 2201.13.0" ] \
             || fail "The newest line is $NEWEST_LINE_TOOL_VERSION on $NEWEST_LINE_BALLERINA_VERSION"
-          for pair in 0.11.1:2201.12.0 0.11.5:2201.12.0 0.13.0:2201.13.0 0.14.0:2201.13.0; do
+          for pair in 1.0.0:2201.12.0 1.0.9:2201.12.0 1.1.0-rc1:2201.13.0 1.1.0:2201.13.0 1.2.0:2201.13.0; do
             [ "$(known_tool_min_ballerina "${pair%%:*}")" = "${pair#*:}" ] \
               || fail "bal scan ${pair%%:*} must need Ballerina ${pair#*:}, got $(known_tool_min_ballerina "${pair%%:*}")"
           done
-          [ "$DEFAULT_SONAR_PLUGIN_VERSION" = 0.4.0 ] || fail "The default plugin is $DEFAULT_SONAR_PLUGIN_VERSION"
-          for v in 0.4.0 0.3.1 0.3.0; do
-            [[ "$(sonar_plugin_sha256 "$v")" =~ ^[0-9a-f]{64}$ ]] || fail "Plugin $v must have a pinned SHA-256"
+          for v in 1.1.0 1.2.0; do
+            tool_scans_workspaces "$v" || fail "bal scan $v must scan workspaces"
           done
-          ! sonar_plugin_sha256 0.2.0 > /dev/null || fail "Plugin 0.2.0 must have no pinned SHA-256"
+          for v in 1.0.0 1.0.9; do
+            ! tool_scans_workspaces "$v" || fail "bal scan $v must not scan workspaces"
+          done
+          # The lines are ordered by version and do not overlap, which known_tool_min_ballerina relies on.
+          prev=""
+          for row in "${SCAN_TOOL_ROWS[@]}"; do
+            read -r first below _ <<< "$row"
+            [ "$prev" != - ] || fail "Only the last line may be open"
+            [ -z "$prev" ] || version_ge "$first" "$prev" || fail "Line $first starts before the line before it ends, at $prev"
+            [ "$below" = - ] || ! version_ge "$first" "$below" || fail "Line $first ends at or before its start, $below"
+            prev="$below"
+          done
+          [ "$prev" = - ] || fail "The newest line must be open"
+          EXPECTED="bal scan 1.0.x, which needs Ballerina 2201.12.0 or later, and 1.1.0 or later, which need Ballerina 2201.13.0 or later"
+          [ "$(supported_tool_versions)" = "$EXPECTED" ] || fail "Unexpected supported versions: $(supported_tool_versions)"
+          [ "$(tool_lines_text 2201.13.0)" = "1.1.0 or later, which need Ballerina 2201.13.0 or later" ] \
+            || fail "Unexpected lines for Ballerina 2201.13.0: $(tool_lines_text 2201.13.0)"
+          # The first line runs on the oldest Ballerina, which validate.sh checks ballerina-version against.
+          for row in "${SCAN_TOOL_ROWS[@]}"; do
+            version_ge "${row##* }" "$MIN_BALLERINA_VERSION" || fail "Line '$row' needs a Ballerina older than $MIN_BALLERINA_VERSION"
+          done
+          [ "$DEFAULT_SONAR_PLUGIN_VERSION $MIN_SONAR_PLUGIN_VERSION" = "1.0.0-alpha.1 1.0.0-alpha.1" ] \
+            || fail "The default and oldest plugin are $DEFAULT_SONAR_PLUGIN_VERSION and $MIN_SONAR_PLUGIN_VERSION"
+          [ "$(sonar_plugin_sha256 1.0.0-alpha.1)" = 6f9bb0041379f0a70bf82576383abac424d947b3810ea0a1a2777bc2a5de7029 ] \
+            || fail "Plugin 1.0.0-alpha.1 must have its pinned SHA-256"
+          for v in 0.4.0 0.3.1 0.3.0; do
+            ! sonar_plugin_sha256 "$v" > /dev/null || fail "Plugin $v must have no pinned SHA-256"
+          done
+          # A pre-release is lower than its release, and not lower than itself.
+          version_ge 1.0.0-alpha.1 "$MIN_SONAR_PLUGIN_VERSION" || fail "1.0.0-alpha.1 must be supported"
+          for v in 1.0.0-alpha.2 1.0.0-beta.1 1.0.0 1.1.0; do
+            version_ge "$v" "$MIN_SONAR_PLUGIN_VERSION" || fail "Plugin $v must be supported"
+          done
+          for v in 0.4.0 0.99.0 1.0.0-alpha.0; do
+            ! version_ge "$v" "$MIN_SONAR_PLUGIN_VERSION" || fail "Plugin $v must not be supported"
+          done
 
-      # The platform plugin passes its own sonar.exclusions to SonarScanner, which replaces the
-      # user's, except plugin 0.3.0 outside Windows, which drops its command-line arguments.
+      # A scan tool before 1.0.0 fails with an error that points to the v0 line of the action, and,
+      # when Ballerina Central chose it, to DEV Central, where bal scan 1.x is until its release.
+      - name: Check the errors of scan tools before 1.0.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          source scripts/lib.sh
+          [ "$(unsupported_tool_message 0.14.0 "tool-version is 0.14.0")" = "tool-version is 0.14.0, but this version of the action supports bal scan 1.0.0 and later only. Use ballerina-platform/scan-ballerina@v0 for bal scan 0.14.0, or set tool-version to 1.0.0 or later." ] \
+            || fail "Unexpected error: $(unsupported_tool_message 0.14.0 "tool-version is 0.14.0")"
+          grep -q "set the environment variable BALLERINA_DEV_CENTRAL to true" <<< "$(unsupported_tool_message 0.11.2 "Picked" resolved)" \
+            || fail "An old version Ballerina Central picked must point to DEV Central"
+          ! grep -q BALLERINA_DEV_CENTRAL <<< "$(unsupported_tool_message 0.11.2 "tool-version is 0.11.2")" \
+            || fail "A tool-version that is set must not point to DEV Central"
+          ! grep -q BALLERINA_DEV_CENTRAL <<< "$(CENTRAL_CACHE_PREFIX=dev-central- unsupported_tool_message 0.11.2 "Picked" resolved)" \
+            || fail "An old version DEV Central picked must not point to DEV Central"
+          grep -q "which is not supported. The action supports bal scan 1.0.x" <<< "$(unsupported_tool_message 1.0.0-alpha.1 "tool-version is 1.0.0-alpha.1")" \
+            || fail "A pre-release of 1.0.0 must not point to v0: $(unsupported_tool_message 1.0.0-alpha.1 "tool-version is 1.0.0-alpha.1")"
+
+      # BALLERINA_DEV_CENTRAL=true, which bal reads with Java's Boolean.parseBoolean, moves the
+      # registry calls to DEV Central and keeps their cached answers apart. Ballerina itself comes
+      # from Ballerina Central either way.
+      - name: Switch to Ballerina DEV Central
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          urls() {
+            BALLERINA_DEV_CENTRAL="$1" bash -c 'source scripts/lib.sh
+              echo "$CENTRAL_TOOLS_URL $CENTRAL_SCAN_TOOL_VERSIONS_URL $CENTRAL_LATEST_BALLERINA_URL ${CENTRAL_CACHE_PREFIX:-none}"'
+          }
+          LATEST_BAL="https://api.central.ballerina.io/2.0/update-tool/distributions/latest?version=2201.0.0"
+          for value in true TRUE True; do
+            [ "$(urls "$value")" = "https://api.dev-central.ballerina.io/2.0/registry/tools https://api.dev-central.ballerina.io/2.0/registry/packages/ballerina/tool_scan $LATEST_BAL dev-central-" ] \
+              || fail "BALLERINA_DEV_CENTRAL=$value must use DEV Central: $(urls "$value")"
+          done
+          for value in '' false 1 yes ' true'; do
+            [ "$(urls "$value")" = "https://api.central.ballerina.io/2.0/registry/tools https://api.central.ballerina.io/2.0/registry/packages/ballerina/tool_scan $LATEST_BAL none" ] \
+              || fail "BALLERINA_DEV_CENTRAL='$value' must use Ballerina Central: $(urls "$value")"
+          done
+          [ "$(env -u BALLERINA_DEV_CENTRAL bash -c 'source scripts/lib.sh; echo "$CENTRAL_TOOLS_URL"')" = https://api.central.ballerina.io/2.0/registry/tools ] \
+            || fail "Without BALLERINA_DEV_CENTRAL, Ballerina Central must be used"
+
+      # resolve-versions.sh against a fake Central and a fake bal on the path. The fake Ballerina Central
+      # has only scan tool 0.x, and DEV Central also 1.0.0, for Ballerina 2201.12.x, and 1.1.0, for 2201.13.x.
+      - name: Resolve the versions of the scan tool lines
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          WORK="$RUNNER_TEMP/resolve-lines"
+          mkdir -p "$WORK/bin"
+          cat > "$WORK/bin/curl" << 'EOF'
+          #!/usr/bin/env bash
+          ua="" url="" status=""
+          while [ "$#" -gt 0 ]; do
+            case "$1" in
+              -H) [[ "$2" != User-Agent:* ]] || ua="${2#User-Agent: }"; shift ;;
+              -w) status=1; shift ;;
+              https://*) url="$1" ;;
+            esac
+            shift
+          done
+          echo "$url ${ua:--}" >> "$CALLS"
+          case "$url" in
+            https://api.dev-central.ballerina.io/2.0/registry/*) dev=true ;;
+            https://api.central.ballerina.io/2.0/*) dev=false ;;
+            *) exit 7 ;;
+          esac
+          case "$url" in
+            */update-tool/distributions/latest*) [ "$dev" = false ] || exit 22; echo '{"major": "2201.13.7"}' ;;
+            */registry/tools/scan)
+              case "$dev $ua" in
+                "true 2201.12."*) echo '{"version": "1.0.0"}' ;;
+                "true 2201.13."*) echo '{"version": "1.1.0"}' ;;
+                "false 2201.12."*) echo '{"version": "0.11.2"}' ;;
+                "false 2201.13."*) echo '{"version": "0.14.0"}' ;;
+              esac ;;
+            */packages/ballerina/tool_scan)
+              if [ "$dev" = true ]; then echo '["1.1.0", "1.0.1", "1.0.0", "0.14.0"]'; else echo '["0.14.0", "0.11.2"]'; fi ;;
+            */packages/ballerina/tool_scan/*)
+              case "${url##*/}" in
+                0.11.* | 1.0.*) printf '{"ballerinaVersion": "2201.12.3"}' ;;
+                *) printf '{"ballerinaVersion": "2201.13.2"}' ;;
+              esac
+              [ -z "$status" ] || printf '\n200' ;;
+            *) exit 22 ;;
+          esac
+          EOF
+          printf '#!/usr/bin/env bash\n[ -z "$FAKE_BAL" ] || echo "Ballerina $FAKE_BAL (Swan Lake)"\n' > "$WORK/bin/bal"
+          chmod +x "$WORK/bin/curl" "$WORK/bin/bal"
+          echo '[{"path": "pkg", "kind": "package", "members": []}]' > "$WORK/packages.json"
+          echo '[{"path": "ws", "kind": "workspace", "members": ["ws/a"]}]' > "$WORK/workspace.json"
+          # Usage: [DEV=true] [FAKE_BAL=...] [TEMP=...] resolve NAME UNITS BALLERINA_VERSION TOOL_VERSION
+          resolve() {
+            local dir="$WORK/$1"
+            mkdir -p "$dir" "${TEMP:-$dir/temp}"
+            cp "$WORK/$2.json" "$dir/units.json"
+            : > "$dir/output.txt"
+            : > "$dir/calls.txt"
+            PATH="$WORK/bin:$PATH" CALLS="$dir/calls.txt" FAKE_BAL="${FAKE_BAL:-}" RUNNER_TEMP="${TEMP:-$dir/temp}" \
+              BALLERINA_DEV_CENTRAL="${DEV:-}" SCAN_WORK_DIR="$dir" GITHUB_OUTPUT="$dir/output.txt" \
+              BALLERINA_VERSION="$3" TOOL_VERSION="$4" CATEGORY="$1" bash scripts/resolve-versions.sh > "$dir/log.txt"
+          }
+          output() { grep "^$2=" "$WORK/$1/output.txt" | cut -d= -f2-; }
+          # Usage: expect NAME BALLERINA TOOL PICKED
+          expect() {
+            [ "$(output "$1" ballerina-version) $(output "$1" tool-version) $(output "$1" tool-picked)" = "$2 $3 $4" ] \
+              || fail "$1: expected $2 $3 $4, got $(output "$1" ballerina-version) $(output "$1" tool-version) $(output "$1" tool-picked): $(cat "$WORK/$1/log.txt")"
+          }
+
+          DEV=true resolve u12-pinned packages 2201.12.10 1.0.0 || fail "u12-pinned: 1.0.0 must run on Ballerina 2201.12.10: $(cat "$WORK/u12-pinned/log.txt")"
+          expect u12-pinned 2201.12.10 1.0.0 false
+          DEV=true resolve u13-old-line packages 2201.13.5 1.0.0 || fail "u13-old-line: 1.0.0 must run on Ballerina 2201.13.5: $(cat "$WORK/u13-old-line/log.txt")"
+          ! DEV=true resolve u12-new-line packages 2201.12.10 1.1.0 || fail "u12-new-line: 1.1.0 must not run on Ballerina 2201.12.10"
+          grep -q "ballerina-version is 2201.12.10, but bal scan 1.1.0 needs Ballerina 2201.13.0 or later" "$WORK/u12-new-line/log.txt" \
+            || fail "u12-new-line: unexpected error: $(cat "$WORK/u12-new-line/log.txt")"
+
+          # Workspaces: only the lines for Ballerina 2201.13.x scan them.
+          ! DEV=true resolve ws-1.0 workspace 2201.13.5 1.0.0 || fail "ws-1.0: bal scan 1.0.0 must not scan a workspace"
+          grep -q "This run uses bal scan 1.0.0, which does not support workspaces" "$WORK/ws-1.0/log.txt" \
+            || fail "ws-1.0: unexpected error: $(cat "$WORK/ws-1.0/log.txt")"
+          grep -q "'ws' is a workspace, which bal scan 1.0.0 does not support" "$WORK/ws-1.0/log.txt" \
+            || fail "ws-1.0: the workspace must be named: $(cat "$WORK/ws-1.0/log.txt")"
+          grep -q "Workspaces need bal scan 1.1.0 or later, which need Ballerina 2201.13.0 or later" "$WORK/ws-1.0/log.txt" \
+            || fail "ws-1.0: the error must name the lines that scan workspaces: $(cat "$WORK/ws-1.0/log.txt")"
+          DEV=true resolve ws-1.1 workspace 2201.13.5 1.1.0 || fail "ws-1.1: bal scan 1.1.0 must scan a workspace: $(cat "$WORK/ws-1.1/log.txt")"
+          ! DEV=true resolve ws-u12 workspace 2201.12.10 1.0.0 || fail "ws-u12: Ballerina 2201.12.10 must not scan a workspace"
+          grep -q "This run uses Ballerina 2201.12.10, which does not support workspaces" "$WORK/ws-u12/log.txt" \
+            || fail "ws-u12: unexpected error: $(cat "$WORK/ws-u12/log.txt")"
+
+          # An empty tool-version is the version Central picks, from the Central bal pulls from.
+          DEV=true resolve picked-dev packages 2201.12.10 '' || fail "picked-dev failed: $(cat "$WORK/picked-dev/log.txt")"
+          expect picked-dev 2201.12.10 1.0.0 true
+          grep -qx "https://api.dev-central.ballerina.io/2.0/registry/tools/scan 2201.12.10" "$WORK/picked-dev/calls.txt" \
+            || fail "picked-dev: DEV Central must pick the scan tool: $(cat "$WORK/picked-dev/calls.txt")"
+          ! grep -q "https://api.central.ballerina.io/2.0/registry" "$WORK/picked-dev/calls.txt" \
+            || fail "picked-dev: the Ballerina Central registry must not be called: $(cat "$WORK/picked-dev/calls.txt")"
+          DEV=true resolve picked-dev-u13 workspace 2201.13.5 '' || fail "picked-dev-u13 failed: $(cat "$WORK/picked-dev-u13/log.txt")"
+          expect picked-dev-u13 2201.13.5 1.1.0 true
+
+          # A scan tool 0.x that Ballerina Central picks, or resolves latest to, points to v0 and to DEV Central.
+          for name in picked-prod:2201.12.10:'':0.11.2 latest-prod:2201.13.5:latest:0.14.0; do
+            IFS=: read -r case bal tool old <<< "$name"
+            ! resolve "$case" packages "$bal" "$tool" || fail "$case: bal scan $old must be rejected"
+            grep -qF "but this version of the action supports bal scan 1.0.0 and later only. Use ballerina-platform/scan-ballerina@v0 for bal scan $old" "$WORK/$case/log.txt" \
+              || fail "$case: no v0 error for $old: $(cat "$WORK/$case/log.txt")"
+            grep -qF "set the environment variable BALLERINA_DEV_CENTRAL to true" "$WORK/$case/log.txt" \
+              || fail "$case: the error must point to DEV Central: $(cat "$WORK/$case/log.txt")"
+            [ ! -s "$WORK/$case/output.txt" ] || fail "$case: no versions must be resolved: $(cat "$WORK/$case/output.txt")"
+          done
+
+          # latest is the newest release by version, 1.1.0, although 1.0.1 was published after it.
+          DEV=true resolve latest-dev packages 2201.13.5 latest || fail "latest-dev failed: $(cat "$WORK/latest-dev/log.txt")"
+          expect latest-dev 2201.13.5 1.1.0 false
+
+          # The latest Ballerina comes from Ballerina Central with DEV Central too.
+          DEV=true resolve latest-bal-dev packages '' 1.1.0 || fail "latest-bal-dev failed: $(cat "$WORK/latest-bal-dev/log.txt")"
+          expect latest-bal-dev 2201.13.7 1.1.0 false
+          grep -q "^https://api.central.ballerina.io/2.0/update-tool/distributions/latest" "$WORK/latest-bal-dev/calls.txt" \
+            || fail "latest-bal-dev: the latest Ballerina must come from Ballerina Central: $(cat "$WORK/latest-bal-dev/calls.txt")"
+
+          # Empty versions keep a Ballerina on the path only when it runs the newest line.
+          DEV=true FAKE_BAL=2201.12.10 resolve keep-u12 packages '' 1.0.0 || fail "keep-u12 failed: $(cat "$WORK/keep-u12/log.txt")"
+          expect keep-u12 2201.12.10 1.0.0 false
+          grep -qx install=false "$WORK/keep-u12/output.txt" || fail "keep-u12: Ballerina 2201.12.10 on the path runs 1.0.0, so it must be kept"
+          DEV=true FAKE_BAL=2201.12.10 resolve replace-u12 packages '' '' || fail "replace-u12 failed: $(cat "$WORK/replace-u12/log.txt")"
+          expect replace-u12 2201.13.7 1.1.0 true
+          grep -q "bal scan 1.1.0 and later need 2201.13.0 or later" "$WORK/replace-u12/log.txt" \
+            || fail "replace-u12: unexpected reason: $(cat "$WORK/replace-u12/log.txt")"
+
+          # The answers cached for the job are kept apart per Central.
+          ! TEMP="$WORK/shared-temp" resolve cache-prod packages 2201.12.10 '' || fail "cache-prod: bal scan 0.11.2 must be rejected"
+          TEMP="$WORK/shared-temp" DEV=true resolve cache-dev packages 2201.12.10 '' || fail "cache-dev failed: $(cat "$WORK/cache-dev/log.txt")"
+          expect cache-dev 2201.12.10 1.0.0 true
+          TEMP="$WORK/shared-temp" DEV=true resolve cache-dev-again packages 2201.12.10 '' || fail "cache-dev-again failed"
+          expect cache-dev-again 2201.12.10 1.0.0 true
+          [ ! -s "$WORK/cache-dev-again/calls.txt" ] || fail "cache-dev-again: the cached answers must be used: $(cat "$WORK/cache-dev-again/calls.txt")"
+          CACHE="$WORK/shared-temp/scan-ballerina-tools"
+          [ "$(cat "$CACHE/scan-tool-for-ballerina-2201.12.10") $(cat "$CACHE/dev-central-scan-tool-for-ballerina-2201.12.10")" = "0.11.2 1.0.0" ] \
+            || fail "Unexpected cache: $(ls "$CACHE")"
+          [ -s "$CACHE/dev-central-ballerina-for-scan-tool-1.0.0" ] && [ ! -e "$CACHE/ballerina-for-scan-tool-1.0.0" ] \
+            || fail "The Ballerina DEV Central says 1.0.0 needs must be cached for DEV Central only: $(ls "$CACHE")"
+
+      # A report's messages and rule kinds are kept as bal scan wrote them.
+      - name: Merge a bal scan 1.x report
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          # Usage: merge VERSION
+          merge() {
+            jq -n --arg v "$1" '{version: "2.1.0", runs: [{
+              tool: {driver: {name: "Ballerina Scan Tool", semanticVersion: $v, rules: [
+                {id: "ballerina:1", fullDescription: {text: "Avoid checkpanic"}, defaultConfiguration: {level: "note"}},
+                {id: "ballerina:2", fullDescription: {text: "Avoid unused variables"}, defaultConfiguration: {level: "note"},
+                  properties: {ruleKind: "BUG"}}]}},
+              results: [
+                {ruleId: "ballerina:1", message: {text: "checkpanic used in main"}},
+                {ruleId: "ballerina:2", message: {text: "x is never used"}}]}]}' \
+              | jq -s -c -f scripts/merge-sarif.jq \
+              | jq -c '[[.runs[0].results[].message.text], [.runs[0].tool.driver.rules[].properties.ruleKind]]'
+          }
+          for v in 1.0.0 1.1.0; do
+            [ "$(merge "$v")" = '[["checkpanic used in main","x is never used"],[null,"BUG"]]' ] \
+              || fail "bal scan $v: the messages and kinds must be kept: $(merge "$v")"
+          done
+
+      # The platform plugin passes its own sonar.exclusions to SonarScanner, which replaces the user's.
       - name: Detect a sonar.exclusions the plugin replaces
         shell: bash
         run: |
@@ -691,19 +914,10 @@ jobs:
           mkdir -p "$WORK"
           printf '%s\n' 'sonar.projectKey=key' 'sonar.exclusions=generated/**' > "$WORK/excluding.properties"
           printf '%s\n' 'sonar.projectKey=key' > "$WORK/plain.properties"
-          V040='{"kind": "version", "value": "0.4.0"}'
-          V030='{"kind": "version", "value": "0.3.0"}'
-          URL='{"kind": "url", "value": "https://example.com/plugin.jar"}'
-          sonar_exclusions_replaced "$V040" "$WORK/excluding.properties" '{}' || fail "0.4.0 must replace the properties file's sonar.exclusions"
-          sonar_exclusions_replaced "$V040" "$WORK/plain.properties" '{"sonar.exclusions": "a/**"}' \
-            || fail "0.4.0 must replace sonar.exclusions in the JSON params"
-          sonar_exclusions_replaced "$URL" "" '{"sonar.exclusions": "a/**"}' || fail "A plugin from a URL must be assumed to replace it"
-          ! sonar_exclusions_replaced "$V040" "$WORK/plain.properties" '{"sonar.projectKey": "k"}' \
-            || fail "Nothing is replaced when sonar.exclusions is not set"
-          ! RUNNER_OS=Linux sonar_exclusions_replaced "$V030" "$WORK/excluding.properties" '{}' \
-            || fail "0.3.0 must keep sonar.exclusions on Linux"
-          RUNNER_OS=Windows sonar_exclusions_replaced "$V030" "$WORK/excluding.properties" '{}' \
-            || fail "0.3.0 must replace sonar.exclusions on Windows"
+          sonar_exclusions_set "$WORK/excluding.properties" '{}' || fail "The properties file's sonar.exclusions must be detected"
+          sonar_exclusions_set "$WORK/plain.properties" '{"sonar.exclusions": "a/**"}' || fail "sonar.exclusions in the JSON params must be detected"
+          sonar_exclusions_set "" '{"sonar.exclusions": "a/**"}' || fail "sonar.exclusions in the JSON params must be detected without a properties file"
+          ! sonar_exclusions_set "$WORK/plain.properties" '{"sonar.projectKey": "k"}' || fail "Nothing is detected when sonar.exclusions is not set"
 
       - name: Check the unsupported tool-version error
         shell: bash
@@ -712,15 +926,24 @@ jobs:
           fail() { echo "::error::$1"; exit 1; }
           WORK="$RUNNER_TEMP/tool-version"
           mkdir -p "$WORK"
-          for v in 0.11.0 0.12.0; do
+          for v in 0.11.1 0.12.0 0.13.0 0.14.0; do
             ! GITHUB_OUTPUT=/dev/null TOOL_VERSION="$v" CATEGORY="tool-$v" bash scripts/validate.sh > "$WORK/$v.log" \
               || fail "tool-version $v must be rejected"
-            grep -q "tool-version is $v, which is not supported" "$WORK/$v.log" || fail "No error for tool-version $v: $(cat "$WORK/$v.log")"
+            grep -qF "tool-version is $v, but this version of the action supports bal scan 1.0.0 and later only. Use ballerina-platform/scan-ballerina@v0 for bal scan $v" "$WORK/$v.log" \
+              || fail "No v0 error for tool-version $v: $(cat "$WORK/$v.log")"
           done
-          for v in 0.11.1 0.13.0; do
+          ! GITHUB_OUTPUT=/dev/null TOOL_VERSION=1.0.0-alpha.1 CATEGORY=tool-alpha bash scripts/validate.sh > "$WORK/alpha.log" \
+            || fail "tool-version 1.0.0-alpha.1 must be rejected"
+          grep -qF "tool-version is 1.0.0-alpha.1, which is not supported. The action supports bal scan 1.0.x, which needs Ballerina 2201.12.0 or later" "$WORK/alpha.log" \
+            || fail "The error must name the supported lines: $(cat "$WORK/alpha.log")"
+          for v in 1.0.0 1.0.3 1.1.0; do
             GITHUB_OUTPUT=/dev/null TOOL_VERSION="$v" CATEGORY="tool-$v" bash scripts/validate.sh > "$WORK/$v.log" \
               || fail "tool-version $v must be accepted: $(cat "$WORK/$v.log")"
           done
+          ! GITHUB_OUTPUT=/dev/null BALLERINA_VERSION=2201.11.0 CATEGORY=old-ballerina bash scripts/validate.sh > "$WORK/old-ballerina.log" \
+            || fail "ballerina-version 2201.11.0 must be rejected"
+          grep -qF "ballerina-version is 2201.11.0, but bal scan 1.0.0 and later need Ballerina 2201.12.0 or later" "$WORK/old-ballerina.log" \
+            || fail "Unexpected error for ballerina-version 2201.11.0: $(cat "$WORK/old-ballerina.log")"
 
       # A fake bal fails the first $FAILS pulls, as Ballerina Central does when it rate limits, and
       # with ACTIVATES=false pulls a version that 'bal tool use' never makes active. A version is
@@ -752,7 +975,7 @@ jobs:
             mkdir -p "$WORK/$1/home" "$WORK/$1/tools"
             : > "$WORK/$1/pulls"
             PATH="$WORK/bin:$PATH" HOME="$WORK/$1/home" RUNNER_TEMP="$WORK/$1/tools" STATE="$WORK/$1" FAILS="$2" \
-              ACTIVATES="${5:-true}" SCAN_PULL_DELAY=0 SCAN_WORK_DIR="$WORK/$1" GITHUB_OUTPUT=/dev/null TOOL_VERSION=0.14.0 \
+              ACTIVATES="${5:-true}" SCAN_PULL_DELAY=0 SCAN_WORK_DIR="$WORK/$1" GITHUB_OUTPUT=/dev/null TOOL_VERSION=1.1.0 \
               TOOL_PICKED="$3" TOOL_CHECKED="$4" CATEGORY="$1" bash scripts/install-scan-tool.sh > "$WORK/$1.log"
           }
           pulls() { wc -l < "$WORK/$1/pulls" | tr -d ' '; }
@@ -769,18 +992,18 @@ jobs:
           [ "$(pulls unchecked)" = 3 ] || fail "Expected 3 pulls of the unchecked version, got $(pulls unchecked)"
           # Central said which Ballerina the pinned version needs, from the cache resolve-versions.sh wrote.
           mkdir -p "$WORK/checked/tools/scan-ballerina-tools"
-          printf 2201.13.0 > "$WORK/checked/tools/scan-ballerina-tools/ballerina-for-scan-tool-0.14.0"
+          printf 2201.13.0 > "$WORK/checked/tools/scan-ballerina-tools/ballerina-for-scan-tool-1.1.0"
           install checked 2 false true || fail "A checked version must be pulled again: $(cat "$WORK/checked.log")"
           [ "$(pulls checked)" = 3 ] || fail "Expected 3 pulls of the checked version, got $(pulls checked)"
           # Central answered 404 for the version in resolve-versions.sh.
           mkdir -p "$WORK/missing"
-          : > "$WORK/missing/scan-tool-0.14.0.missing"
+          : > "$WORK/missing/scan-tool-1.1.0.missing"
           ! install missing 2 false false || fail "A version Central does not have must fail"
           expect_failure missing 1 "Check that tool-version names a published version"
           ! install unavailable 9 true false || fail "The install must fail when every pull fails"
           expect_failure unavailable 5 "Ballerina Central kept failing"
           ! install inactive 0 true false false || fail "The install must fail when the version never becomes active"
-          expect_failure inactive 1 "Could not install bal scan 0.14.0"
+          expect_failure inactive 1 "Could not install bal scan 1.1.0"
 
       # Central answers 404 for a scan tool version it does not have. That, and only that, is recorded.
       - name: Record a scan tool version Central does not have
@@ -794,15 +1017,15 @@ jobs:
           # Usage: lookup STATUS BODY
           lookup() {
             STATUS="$1" BODY="$2"
-            fetch_tool_min_ballerina 0.14.0
+            fetch_tool_min_ballerina 1.1.0
           }
           central_get() { printf '%s\n%s' "$BODY" "$STATUS"; [ "$STATUS" = 200 ]; }
           [ "$(lookup 200 '{"ballerinaVersion": "2201.13.2"}')" = 2201.13.0 ] || fail "Expected 2201.13.0 from a found version"
-          ! tool_missing 0.14.0 || fail "A found version must not be recorded as missing"
+          ! tool_missing 1.1.0 || fail "A found version must not be recorded as missing"
           ! lookup 429 '' > /dev/null || fail "A rate limited lookup must fail"
-          ! tool_missing 0.14.0 || fail "A rate limited version must not be recorded as missing"
+          ! tool_missing 1.1.0 || fail "A rate limited version must not be recorded as missing"
           ! lookup 404 '' > /dev/null || fail "A lookup of a missing version must fail"
-          tool_missing 0.14.0 || fail "A version Central answered 404 for must be recorded as missing"
+          tool_missing 1.1.0 || fail "A version Central answered 404 for must be recorded as missing"
 
       - name: Check the suppressions input and the default branch
         shell: bash
@@ -887,8 +1110,43 @@ jobs:
           ACTOR='dependabot[bot]' check sonarqube-missing-restricted sonarqube '' pass warning "Skipping sonarqube"
           check sonarqube-unknown-field sonarqube $'sonarqube:\n  tokn: x' fail error 'platform-config.sonarqube has an unknown field "tokn"'
           check sonarqube-ok sonarqube "$SONAR_OK" pass
+          check sonarqube-prerelease-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 1.0.0-alpha.1' pass
+          check sonarqube-old-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 0.4.0' fail error "plugin-version is 0.4.0, but the oldest supported version is 1.0.0-alpha.1. .*Use ballerina-platform/scan-ballerina@v0 for plugin 0.4.0"
+          check sonarqube-release-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 1.0.0' pass
+          check sonarqube-latest-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: latest' pass
           check not-a-mapping '' 'foo' fail error "platform-config must be a mapping keyed by platform"
           [ "$FAILURES" -eq 0 ] || exit 1
+
+      # The platform plugin writes its report files into the package and never deletes them, so the
+      # SonarQube pass deletes those it created, and keeps those that were there before.
+      - name: Remove the report files the platform plugin leaves
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          source scripts/lib.sh
+          export SCAN_WORK_DIR="$RUNNER_TEMP/handoff-files"
+          PKG="$SCAN_WORK_DIR/pkg"
+          mkdir -p "$PKG"
+          # Outside a git repository, the journal is kept in the work directory.
+          GITHUB_WORKSPACE="$SCAN_WORK_DIR"
+          export GITHUB_WORKSPACE
+          journal_init
+          echo kept > "$PKG/sonar-handoff-legacy.json"
+          protect_plugin_handoff_files "$PKG"
+          # The plugin writes both files during the scan.
+          echo report > "$PKG/sonar-handoff.sarif"
+          echo '[]' > "$PKG/sonar-handoff-legacy.json"
+          restore_files
+          [ ! -e "$PKG/sonar-handoff.sarif" ] || fail "The sonar-handoff.sarif the scan created must be deleted"
+          [ "$(cat "$PKG/sonar-handoff-legacy.json")" = kept ] || fail "The sonar-handoff-legacy.json that was there before must be kept"
+          # Neither file was there before this scan.
+          rm "$PKG/sonar-handoff-legacy.json"
+          protect_plugin_handoff_files "$PKG"
+          echo report > "$PKG/sonar-handoff.sarif"
+          echo '[]' > "$PKG/sonar-handoff-legacy.json"
+          restore_files
+          [ -z "$(ls -A "$PKG")" ] || fail "Both files the scan created must be deleted: $(ls -A "$PKG")"
 
       # bal scan leaves out the test sources and applies the suppressions itself, and its gate is
       # turned off, since report.sh applies the action's gate.
@@ -902,7 +1160,7 @@ jobs:
           # A fake bal that records its arguments, one per line, and writes an empty SARIF report.
           cat > "$WORK/bin/bal" << 'EOF'
           #!/usr/bin/env bash
-          printf '%s\n' "$@" >> "$ARGS_FILE"
+          printf '%s\n' "$@" "dev-central=${BALLERINA_DEV_CENTRAL:-unset}" >> "$ARGS_FILE"
           mkdir -p target/report
           echo '{"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "Ballerina Scan Tool"}}, "results": []}]}' > target/report/scan_results.sarif
           EOF
@@ -912,14 +1170,14 @@ jobs:
             "scan-config": [{path: "test/restore/sonarqube-failure", table: false, config: "", url: "",
               "scan-toml": "test/restore/sonarqube-failure/Scan.toml"}]}]' > "$WORK/units.json"
           BEFORE="$(sha256sum test/restore/sonarqube-failure/Scan.toml)"
-          # Usage: scan NAME EXCLUDE_TESTS SUPPRESSIONS
+          # Usage: [DEV=true] scan NAME EXCLUDE_TESTS SUPPRESSIONS
           scan() {
             : > "$WORK/$1.args"
-            PATH="$WORK/bin:$PATH" ARGS_FILE="$WORK/$1.args" SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null \
-              SCAN_TOOL_VERSION=0.13.0 EXCLUDE_TESTS="$2" SUPPRESSIONS="$3" CATEGORY="$1" bash scripts/scan.sh > "$WORK/$1.log" \
+            BALLERINA_DEV_CENTRAL="${DEV:-}" PATH="$WORK/bin:$PATH" ARGS_FILE="$WORK/$1.args" SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null \
+              SCAN_TOOL_VERSION=1.1.0 EXCLUDE_TESTS="$2" SUPPRESSIONS="$3" CATEGORY="$1" bash scripts/scan.sh > "$WORK/$1.log" \
               || fail "$1: scan.sh failed: $(cat "$WORK/$1.log")"
             ! grep -q '^::warning' "$WORK/$1.log" || fail "$1: unexpected warning: $(grep '^::warning' "$WORK/$1.log")"
-            grep -qx -- --format=sarif "$WORK/$1.args" || fail "$1: did not pass --format=sarif"
+            grep -qx -- --report=sarif "$WORK/$1.args" || fail "$1: did not pass --report=sarif"
             grep -qx -- --fail-on-severity=NONE "$WORK/$1.args" || fail "$1: did not turn the gate of bal scan off"
           }
           args() { paste -sd ' ' "$WORK/$1.args"; }
@@ -931,6 +1189,9 @@ jobs:
           grep -qx -- --exclude-tests=false "$WORK/with-tests.args" || fail "with-tests: expected --exclude-tests=false, got $(args with-tests)"
           scan ignored true false
           grep -qx -- --ignore-suppressions "$WORK/ignored.args" || fail "ignored: did not pass --ignore-suppressions"
+          # The packages resolve their dependencies from Ballerina Central with a scan tool from DEV Central.
+          DEV=true scan dev-central '' ''
+          grep -qx dev-central=unset "$WORK/dev-central.args" || fail "dev-central: bal scan must run without BALLERINA_DEV_CENTRAL, got $(args dev-central)"
 
           [ "$(sha256sum test/restore/sonarqube-failure/Scan.toml)" = "$BEFORE" ] || fail "The SARIF scan must leave Scan.toml as it is"
           [ -z "$(git status --porcelain -- test)" ] || fail "The scans left changes in test: $(git status --porcelain -- test)"

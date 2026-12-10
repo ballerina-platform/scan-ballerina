@@ -6,6 +6,11 @@ on:
 permissions:
   contents: read
 
+# TODO: Remove at the release of bal scan 1.0.0 and 1.1.0 to Ballerina Central. Until then they are
+# only on Ballerina DEV Central, which the action and bal use with this set.
+env:
+  BALLERINA_DEV_CENTRAL: true
+
 jobs:
   single-path:
     name: One path with several packages

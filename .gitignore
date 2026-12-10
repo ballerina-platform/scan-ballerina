@@ -27,4 +27,3 @@ replay_pid*
 # scans only packages whose dependencies it locks.
 target/
 .scannerwork/
-ballerina-static-code-analysis-results.json

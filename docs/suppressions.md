@@ -64,7 +64,7 @@ The comments need the `pull-requests: write` permission, and a failure only warn
 ## Turning suppressions off
 
 ```yaml
-- uses: ballerina-platform/scan-ballerina@v0
+- uses: ballerina-platform/scan-ballerina@v1
   with:
     platforms: github-code-scanning
     suppressions: false # Report every finding, as if no suppression existed

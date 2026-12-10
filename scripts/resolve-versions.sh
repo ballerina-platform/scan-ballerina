@@ -45,6 +45,7 @@ if [ "$TOOL" = latest ]; then
   TOOL="$(latest_tool_version)" \
     || die "Could not ask Ballerina Central for the latest bal scan. Set tool-version to a version, or leave it empty to use the latest version compatible with the Ballerina version."
   echo "The latest bal scan is $TOOL."
+  tool_supported "$TOOL" || die "$(unsupported_tool_message "$TOOL" "tool-version is latest, which Ballerina Central resolved to bal scan $TOOL" resolved)"
 fi
 TOOL_NAME="bal scan $TOOL"
 [ "$WANTED_TOOL" != latest ] || TOOL_NAME="the latest bal scan, $TOOL,"
@@ -52,7 +53,8 @@ TOOL_CHECKED=true
 TOOL_PICKED=false
 
 # 2. Ballerina. An empty ballerina-version keeps a bal on the path that can run the given scan
-# tool, or with an empty tool-version the newest supported line, so it is not limited to 0.11.x.
+# tool, or with an empty tool-version the newest supported line, so it is not limited to 1.0.x,
+# which does not scan workspaces.
 if [ -n "$TOOL" ]; then
   tool_needs
   KEEP="$NEEDED"
