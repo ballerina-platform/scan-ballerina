@@ -21,7 +21,7 @@ The action is a composite action. Its logic is in the shell and `jq` scripts in 
 
 The action edits `Scan.toml` and `Ballerina.toml` as text, line by line, and reads them with `yq`, which it never uses to write them. The `sonarqube` entry runs from its `[[platform]]` header to the next table header that is not one of its sub-tables, so comments, inline tables and spacing elsewhere in the file are kept. Before anything is downloaded, `check-sonarqube.sh` checks that replacing the entry gives valid TOML, also in the workspace's `Scan.toml` that a member without its own starts from, and fails when it does not, such as for an array of inline tables or a multi-line string holding a line that starts with `[`.
 
-The scan tool reads the platform plugin only from `Scan.toml`. For the SonarQube scan, `scan.sh` points the package's `sonarqube` `[[platform]]` entry to the resolved plugin, keeping the rest of the file, or creates a `Scan.toml` when the package has none. The file is restored, or deleted, as soon as that scan ends. So are the `ballerina-static-code-analysis-results.json` file the platform plugin writes in the package and the `.scannerwork` directory of SonarScanner, unless they were there before the scan.
+The scan tool reads the platform plugin only from `Scan.toml`. For the SonarQube scan, `scan.sh` points the package's `sonarqube` `[[platform]]` entry to the resolved plugin, keeping the rest of the file, or creates a `Scan.toml` when the package has none. The file is restored, or deleted, as soon as that scan ends. So are the `sonar-handoff.sarif` and `sonar-handoff-legacy.json` files the platform plugin writes in the package, unless they were there before the scan. SonarScanner empties its working directory when it starts, so `scan.sh` sets `sonar.working.directory` to a directory of its own under the runner's temporary directory, which overrides one set in the properties file or `SONAR_SCANNER_JSON_PARAMS`. The package's `.scannerwork` is never touched.
 
 ## Restoring changed files
 
@@ -29,7 +29,7 @@ Before changing a file, the action records a copy of it, and the SHA-256 of what
 
 ## SonarQube results
 
-The platform plugin does not fail `bal scan` when SonarScanner fails. `scan.sh` deletes any old `report-task.txt` before each SonarQube scan, and counts the scan as successful only when `bal scan` succeeds and SonarScanner writes a new `report-task.txt`, which it does once the server has accepted the analysis.
+The platform plugin does not fail `bal scan` when SonarScanner fails. Each SonarQube scan starts with an empty SonarScanner working directory, and `scan.sh` counts the scan as successful only when `bal scan` succeeds and SonarScanner writes a `report-task.txt` there, which it does once the server has accepted the analysis.
 
 ## SonarScanner cache
 
@@ -45,4 +45,4 @@ The SonarScanner CLI zip is checked against its SHA-256 when it is downloaded, b
 
 ## Runners
 
-The action runs on GitHub-hosted Ubuntu, macOS and Windows runners, where it uses the bash of Git for Windows. A self-hosted runner needs bash, `jq`, `curl`, `awk`, `sha256sum` or `shasum`, and `git` 2.13 or later, and for SonarQube also `unzip`. The action installs [`yq`](https://github.com/mikefarah/yq) v4 when the runner has none.
+The action runs on GitHub-hosted Ubuntu, macOS and Windows runners, where it uses the bash of Git for Windows. A self-hosted runner needs bash, `jq`, `curl`, `awk`, `sha256sum` or `shasum`, and `git` 2.13 or later, and for SonarQube also `unzip`, 7-Zip (`7z`) or PowerShell, which Windows runners use since they have no `unzip`. The action installs [`yq`](https://github.com/mikefarah/yq) v4 when the runner has none.

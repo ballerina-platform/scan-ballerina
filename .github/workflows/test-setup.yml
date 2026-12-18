@@ -227,11 +227,13 @@ jobs:
           paths: test/projects/single
           category: mismatched-versions
 
-      # A pre-release of a line's first version is not supported.
+      # A pre-release of a line's first version is supported only with DEV Central.
       - name: Unsupported scan tool version
         id: unsupported-tool-version
         continue-on-error: true
         uses: ./
+        env:
+          BALLERINA_DEV_CENTRAL: false
         with:
           ballerina-version: 2201.13.5
           tool-version: 1.0.0-alpha.1

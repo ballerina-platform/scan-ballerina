@@ -648,6 +648,13 @@ jobs:
           for v in 0.10.0 0.11.1 0.12.0 0.13.0 0.14.0 0.99.0 1.0.0-alpha.1 1.1.0-alpha; do
             ! tool_supported "$v" || fail "bal scan $v must not be supported"
           done
+          # With DEV Central, they are, to test the next scan tool, but 0.x still is not.
+          for v in 1.0.0-alpha.1 1.0.0-20261215-115100-2cde277 1.1.0-alpha.1 1.1.0-20261215-115100-95b87f2; do
+            CENTRAL_CACHE_PREFIX=dev-central- tool_supported "$v" || fail "bal scan $v must be supported with DEV Central"
+          done
+          for v in 0.14.0 0.99.0-alpha.1; do
+            ! CENTRAL_CACHE_PREFIX=dev-central- tool_supported "$v" || fail "bal scan $v must not be supported with DEV Central"
+          done
           [ "$MIN_TOOL_VERSION $MIN_BALLERINA_VERSION" = "1.0.0 2201.12.0" ] || fail "The oldest supported pair is $MIN_TOOL_VERSION and $MIN_BALLERINA_VERSION"
           [ "$NEWEST_LINE_TOOL_VERSION $NEWEST_LINE_BALLERINA_VERSION" = "1.1.0 2201.13.0" ] \
             || fail "The newest line is $NEWEST_LINE_TOOL_VERSION on $NEWEST_LINE_BALLERINA_VERSION"
@@ -713,6 +720,8 @@ jobs:
             || fail "An old version DEV Central picked must not point to DEV Central"
           grep -q "which is not supported. The action supports bal scan 1.0.x" <<< "$(unsupported_tool_message 1.0.0-alpha.1 "tool-version is 1.0.0-alpha.1")" \
             || fail "A pre-release of 1.0.0 must not point to v0: $(unsupported_tool_message 1.0.0-alpha.1 "tool-version is 1.0.0-alpha.1")"
+          grep -q "To test the pre-release 1.1.0-alpha.1, set the environment variable BALLERINA_DEV_CENTRAL to true" <<< "$(unsupported_tool_message 1.1.0-alpha.1 "tool-version is 1.1.0-alpha.1")" \
+            || fail "A pre-release of a supported line must point to DEV Central: $(unsupported_tool_message 1.1.0-alpha.1 "tool-version is 1.1.0-alpha.1")"
 
       # BALLERINA_DEV_CENTRAL=true, which bal reads with Java's Boolean.parseBoolean, moves the
       # registry calls to DEV Central and keeps their cached answers apart. Ballerina itself comes
@@ -936,6 +945,8 @@ jobs:
             || fail "tool-version 1.0.0-alpha.1 must be rejected"
           grep -qF "tool-version is 1.0.0-alpha.1, which is not supported. The action supports bal scan 1.0.x, which needs Ballerina 2201.12.0 or later" "$WORK/alpha.log" \
             || fail "The error must name the supported lines: $(cat "$WORK/alpha.log")"
+          GITHUB_OUTPUT=/dev/null BALLERINA_DEV_CENTRAL=true TOOL_VERSION=1.1.0-alpha.1 CATEGORY=tool-dev-alpha bash scripts/validate.sh > "$WORK/dev-alpha.log" \
+            || fail "tool-version 1.1.0-alpha.1 must be accepted with DEV Central: $(cat "$WORK/dev-alpha.log")"
           for v in 1.0.0 1.0.3 1.1.0; do
             GITHUB_OUTPUT=/dev/null TOOL_VERSION="$v" CATEGORY="tool-$v" bash scripts/validate.sh > "$WORK/$v.log" \
               || fail "tool-version $v must be accepted: $(cat "$WORK/$v.log")"
@@ -1195,6 +1206,46 @@ jobs:
 
           [ "$(sha256sum test/restore/sonarqube-failure/Scan.toml)" = "$BEFORE" ] || fail "The SARIF scan must leave Scan.toml as it is"
           [ -z "$(git status --porcelain -- test)" ] || fail "The scans left changes in test: $(git status --porcelain -- test)"
+
+      # SonarScanner empties its working directory when it starts, so the SonarQube scan keeps it
+      # out of the package, where it would be .scannerwork and delete the user's files in it. The
+      # fake bal does what SonarScanner does with the directory it is given.
+      - name: Check that SonarScanner works outside the package
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          WORK="$RUNNER_TEMP/scanner-work"
+          PKG=test/restore/sonarqube-failure
+          mkdir -p "$WORK/bin" "$WORK/reports" "$WORK/logs"
+          cat > "$WORK/bin/bal" << 'EOF'
+          #!/usr/bin/env bash
+          mkdir -p target/report
+          echo '{"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "Ballerina Scan Tool"}}, "results": []}]}' > target/report/scan_results.sarif
+          [[ " $* " == *" --platforms=sonarqube "* ]] || exit 0
+          dir="$(jq -r '."sonar.working.directory" // ".scannerwork"' <<< "$SONAR_SCANNER_JSON_PARAMS")"
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          printf 'ceTaskId=task-1\ndashboardUrl=https\\://sonar.example/dashboard\n' > "$dir/report-task.txt"
+          touch "$dir/.sonar_lock"
+          EOF
+          chmod +x "$WORK/bin/bal"
+          jq -n --arg pkg "$PKG" '[{path: $pkg, kind: "package", members: [],
+            "scan-config": [{path: $pkg, table: false, config: "", url: "", "scan-toml": ($pkg + "/Scan.toml")}]}]' > "$WORK/units.json"
+          jq -n --arg pkg "$PKG" --arg home "$WORK/sonar-home" '[{package: $pkg, "scan-toml": ($pkg + "/Scan.toml"), "scan-toml-kind": "file",
+            plugin: {kind: "version", value: "1.0.0-alpha.1"}, "plugin-file": "/tmp/plugin.jar", "properties-file": "",
+            "host-url": "https://sonar.example", "project-key": "kept", "project-name": "", "sonar-user-home": $home}]' > "$WORK/sonarqube.json"
+          mkdir -p "$PKG/.scannerwork"
+          echo mine > "$PKG/.scannerwork/kept"
+          PATH="$WORK/bin:$PATH" SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null SONARQUBE=true SCAN_TOOL_VERSION=1.1.0 \
+            PLATFORM_CONFIG=$'sonarqube:\n  host-url: https://sonar.example\n  token: secret' CATEGORY=scanner-work \
+            bash scripts/scan.sh > "$WORK/scan.log" || fail "scan.sh failed: $(cat "$WORK/scan.log")"
+          [ "$(cat "$PKG/.scannerwork/kept")" = mine ] || fail "The user's file in .scannerwork must be kept"
+          [ "$(ls -A "$PKG/.scannerwork")" = kept ] || fail "SonarScanner must not write to .scannerwork: $(ls -A "$PKG/.scannerwork")"
+          jq -e '. == [{package: "test/restore/sonarqube-failure", "project-key": "kept", "dashboard-url": "https://sonar.example/dashboard", "task-id": "task-1"}]' \
+            "$WORK/sonarqube-uploads.json" > /dev/null || fail "The upload must be read from the working directory: $(cat "$WORK/sonarqube-uploads.json")"
+          rm -rf "$PKG/.scannerwork"
+          [ -z "$(git status --porcelain -- test)" ] || fail "The scan left changes in test: $(git status --porcelain -- test)"
 
   # sonar-cache.sh drops the plugin folders the scan did not read before the cache is saved. The
   # cache is faked, and reading a file stands in for SonarScanner loading it.
