@@ -320,6 +320,8 @@ An empty `plugin-version`, with no `plugin-path` or `Scan.toml` path, is plugin 
 
 Until `bal scan` `1.0.0` and `1.1.0` are released to Ballerina Central, they are only on Ballerina DEV Central. To use them, or to test any scan tool published to DEV Central before its release, set the environment variable `BALLERINA_DEV_CENTRAL` to `true` on the job or on the step that uses the action. `bal` itself reads it, so `bal tool pull` pulls the scan tool from DEV Central, and the action asks DEV Central for the scan tool versions: `latest`, the latest version compatible with the Ballerina version for an empty `tool-version`, and the Ballerina each version needs. Ballerina itself still comes from Ballerina Central, as `setup-ballerina` installs it from there, and `bal scan` runs without the variable, so the packages resolve their dependencies from Ballerina Central: DEV Central lacks many of the versions they lock. Use it only to test pre-releases.
 
+Only with the variable set does `tool-version` accept a pre-release of the first version of a line, such as `1.1.0-alpha.1`, or a build published from the scan tool's `main`, such as `1.1.0-20261215-115100-95b87f2`. It counts as that line's release: `1.1.0-alpha.1` needs Ballerina `2201.13.0`, as `1.1.0` does. Without the variable, such a version fails the step with an error that says to set it.
+
 ```yaml
 - uses: ballerina-platform/scan-ballerina@v1
   env:
@@ -335,7 +337,7 @@ The answers the action keeps for the rest of the job are kept apart for each Cen
 
 `v1` runs `bal scan` `1.0.0` and later only, and `v0` keeps running `bal scan` `0.x`: the `v0` tag stays where it is. To upgrade, change `@v0` to `@v1`, and check these:
 
-- **Scan tool:** `tool-version` must be empty, `latest`, or `1.0.0` or later: `1.0.x` for Ballerina `2201.12.x`, or `1.1.0` or later for `2201.13.x`, which also scans workspaces. A `0.x` version fails the step with an error that names it and points to `v0`. So does an empty `tool-version` or `latest` that Ballerina Central resolves to `0.x`; until `1.0.0` and `1.1.0` are released there, the error also says to set `BALLERINA_DEV_CENTRAL` to `true`. See [Pre-releases from Ballerina DEV Central](#pre-releases-from-ballerina-dev-central).
+- **Scan tool:** `tool-version` must be empty, `latest`, or `1.0.0` or later: `1.0.x` for Ballerina `2201.12.x`, or `1.1.0` or later for `2201.13.x`, which also scans workspaces. A `0.x` version fails the step with an error that names it and points to `v0`. So does an empty `tool-version` or `latest` that Ballerina Central resolves to `0.x`; until `1.0.0` and `1.1.0` are released there, the error also says to set `BALLERINA_DEV_CENTRAL` to `true`. A pre-release of `1.0.0` or `1.1.0` needs that variable too. See [Pre-releases from Ballerina DEV Central](#pre-releases-from-ballerina-dev-central).
 - **Platform plugin:** the default is `1.0.0-alpha.1`. A `plugin-version` before it, such as `0.4.0`, which was built for `bal scan` `0.x`, fails the step with an error that points to `v0`. A `plugin-path`, or a plugin `path` in `Scan.toml`, is not checked, so point it to a `1.x` plugin.
 - **Ballerina:** `2201.12.0` or later, as for `v0`.
 
@@ -365,7 +367,7 @@ Findings never fail the step unless you set `fail-on-severity`. Problems with th
 
 ## How it works
 
-The action is a composite action. Its logic is in the shell and `jq` scripts in [`scripts/`](scripts), which read their inputs from environment variables and can be run locally. It runs on GitHub-hosted Ubuntu, macOS and Windows runners. A self-hosted runner needs bash, `jq`, `curl`, `awk`, `sha256sum` or `shasum`, and `git` 2.13 or later, and for SonarQube also `unzip`.
+The action is a composite action. Its logic is in the shell and `jq` scripts in [`scripts/`](scripts), which read their inputs from environment variables and can be run locally. It runs on GitHub-hosted Ubuntu, macOS and Windows runners. A self-hosted runner needs bash, `jq`, `curl`, `awk`, `sha256sum` or `shasum`, and `git` 2.13 or later, and for SonarQube also `unzip`, 7-Zip (`7z`) or PowerShell.
 
 See [How it works](docs/how-it-works.md) for each step, how `Scan.toml` and `Ballerina.toml` are edited and restored, and the SonarScanner cache.
 
@@ -375,7 +377,7 @@ See [How it works](docs/how-it-works.md) for each step, how `Scan.toml` and `Bal
 - The SonarScanner CLI zip is checked against its SHA-256 on download and on every restore from the Actions cache. The cache of the servers' analyzers is saved only from trusted events. See [SonarScanner cache](docs/how-it-works.md#sonarscanner-cache).
 - Inputs reach the scripts as environment variables and are never interpolated into scripts.
 - Every `token` in `platform-config`, at the platform level and under each `packages` item, is masked, and `platform-config` is never printed. Each package's token goes to that package's scan only.
-- The action needs only `contents: read`. With `github-code-scanning`, it also needs `security-events: write`, which also lets it dismiss and reopen alerts on the default branch, and `actions: read` in private repositories. Runs for pull requests from forks never get `security-events: write`, but code scanning still accepts their uploads from `pull_request` runs. See [Failure behaviour](#failure-behaviour). With `sonarqube` and the default plugin, it also needs `packages: read`.
+- The action needs only `contents: read`. With `github-code-scanning`, it also needs `security-events: write`, which also lets it dismiss and reopen alerts on the default branch, and `actions: read` in private repositories. Runs for pull requests from forks never get `security-events: write`, but code scanning still accepts their uploads from `pull_request` runs. See [Failure behaviour](#failure-behaviour). With `sonarqube` and the default plugin, it also needs `packages: read`. In `pull_request` and `pull_request_target` runs, unless `suppression-comments` is `false`, it also needs `pull-requests: write` to comment suppressed findings on the pull request.
 
 ## License
 

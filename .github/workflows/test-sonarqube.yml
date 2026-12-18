@@ -17,6 +17,41 @@ jobs:
   # the platform plugin ran SonarScanner against the server.
   # The annotation-checks job checks the error each step of this job reported, and finds it by its
   # name. Each step's ID is also its category, which titles its errors.
+  # GitHub-hosted Windows runners have no unzip, so SonarScanner is extracted with 7-Zip there.
+  # The plugin is a file in the repository, so nothing is read from GitHub Packages.
+  sonarqube-windows-install:
+    name: SonarScanner install on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install SonarScanner
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          ! command -v unzip > /dev/null || echo "::notice::This runner has unzip, so the fallback is not the one used"
+          WORK="$RUNNER_TEMP/windows-install"
+          mkdir -p "$WORK"
+          jq -n '[{package: "test/projects/single", plugin: {kind: "file", value: "test/projects/single/main.bal"}}]' > "$WORK/sonarqube.json"
+          GITHUB_OUTPUT="$WORK/output.txt" SCAN_WORK_DIR="$WORK" CATEGORY=windows-install bash scripts/install-sonarqube.sh \
+            || fail "install-sonarqube.sh failed"
+          bin="$(sed -n 's/^scanner-bin=//p' "$WORK/output.txt")"
+          [ -f "$bin/sonar-scanner.bat" ] || fail "SonarScanner was not installed in '$bin'"
+          "$bin/sonar-scanner.bat" --version | grep -q "SonarScanner CLI" || fail "The installed SonarScanner does not run"
+
+      - name: Extract a zip with each tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          source scripts/lib.sh
+          zip="$(sonar_scanner_zip "$(sonar_scanner_dist)")"
+          for tool in 7z powershell; do
+            extract_zip "$zip" "$RUNNER_TEMP/extract-$tool" "$tool" || fail "$tool could not extract the SonarScanner zip"
+            ls "$RUNNER_TEMP/extract-$tool"/*/bin/sonar-scanner.bat > /dev/null || fail "$tool did not extract the SonarScanner zip"
+          done
+
   sonarqube-invalid-settings:
     name: SonarQube settings that fail
     runs-on: ubuntu-latest
