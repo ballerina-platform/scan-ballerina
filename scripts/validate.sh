@@ -93,6 +93,14 @@ check_boolean artifacts "$ARTIFACTS"
 check_boolean suppressions "$(trim "${SUPPRESSIONS:-true}")"
 check_boolean suppression-comments "$(trim "${SUPPRESSION_COMMENTS:-true}")"
 
+# bal would pull the scan tool and the packages from DEV Central, while the action resolves versions
+# from Ballerina Central or, with BALLERINA_STAGE_CENTRAL, staging Central.
+case "${BALLERINA_DEV_CENTRAL:-}" in
+  [Tt][Rr][Uu][Ee])
+    error "The environment variable BALLERINA_DEV_CENTRAL is true, but the action does not use Ballerina DEV Central. Remove it, or set BALLERINA_STAGE_CENTRAL to true instead to test a scan tool published to Ballerina staging Central."
+    ;;
+esac
+
 # Versions below the minimums fail here. Whether the Ballerina can run the scan tool is checked
 # once, by resolve-versions.sh, which asks Ballerina Central before anything is installed.
 TOOL_VERSION="$(trim "${TOOL_VERSION:-}")"

@@ -7,9 +7,9 @@ permissions:
   contents: read
 
 # TODO: Remove at the release of bal scan 1.0.0 and 1.1.0 to Ballerina Central. Until then they are
-# only on Ballerina DEV Central, which the action and bal use with this set.
+# only on Ballerina staging Central, which the action and bal use with this set.
 env:
-  BALLERINA_DEV_CENTRAL: true
+  BALLERINA_STAGE_CENTRAL: true
 
 jobs:
   # The packages in test/restore have Scan.toml files with [[platform]] entries, sub-tables, odd
@@ -50,7 +50,7 @@ jobs:
           platforms: sonarqube
           platform-config: |
             sonarqube:
-              plugin-version: 1.0.0-alpha.1
+              plugin-version: 1.0.0-beta.1
               host-url: https://sonarqube.example.invalid
               token: dummy-token
               project-key: restore
@@ -79,8 +79,8 @@ jobs:
             || fail "sonarqube-failure: expected the step to fail with result error, got '$SONARQUBE_OUTCOME' and '$SONARQUBE_RESULT'"
           [ -f "$SONARQUBE_WORK/reports/0.sarif" ] || fail "sonarqube-failure: the SARIF scan must pass"
           [ -f "$SONARQUBE_SARIF_FILE" ] || fail "sonarqube-failure: a failed SonarQube scan must not stop the SARIF file"
-          # Plugin 1.x asks the server for its Ballerina plugin before it runs SonarScanner, which fails on the dummy server.
-          grep -qF 'Unable to check whether the SonarQube server at https://sonarqube.example.invalid has the Ballerina plugin' "$SONARQUBE_WORK/logs/sonarqube-0.log" \
+          # Plugin 1.x asks the server for its Ballerina plugin before it runs SonarScanner, and warns when the dummy server does not answer.
+          grep -qF 'unable to check whether the SonarQube server at https://sonarqube.example.invalid has the Ballerina plugin' "$SONARQUBE_WORK/logs/sonarqube-0.log" \
             || fail "sonarqube-failure: the SonarQube scan must load the plugin from Scan.toml and fail on the dummy server"
 
           sha256sum -c "$RUNNER_TEMP/scan-toml.sha256" || fail "Scan.toml must be restored byte for byte"
@@ -97,10 +97,6 @@ jobs:
   # and its sonarqube [[platform]] entry names a plugin URL.
   remote-scan-toml:
     name: Remote Scan.toml
-    # TODO(#30): off unless the repository variable RUN_PLUGIN_SERVER_CHECK_TESTS is true, because plugin 1.0.0
-    # checks the server's plugins before it runs SonarScanner and stops at the fake host (sonar-ballerina#43).
-    # Re-enable it before the v1.0.0 GA.
-    if: vars.RUN_PLUGIN_SERVER_CHECK_TESTS == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -118,7 +114,7 @@ jobs:
           mkdir -p "$DIR/www"
           cd "$DIR"
           curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -o www/sonar-platform-plugin.jar \
-            https://maven.pkg.github.com/ballerina-platform/sonar-ballerina/io/ballerina/sonar/sonar-platform-plugin/1.0.0-alpha.1/sonar-platform-plugin-1.0.0-alpha.1.jar
+            https://maven.pkg.github.com/ballerina-platform/sonar-ballerina/io/ballerina/sonar/sonar-platform-plugin/1.0.0-beta.1/sonar-platform-plugin-1.0.0-beta.1.jar
           printf '%s\n' '[rule]' 'exclude = ["ballerina:1"]' '' '[[platform]]' 'name = "sonarqube"' \
             'path = "https://localhost:8443/sonar-platform-plugin.jar"' > www/Scan.toml
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \

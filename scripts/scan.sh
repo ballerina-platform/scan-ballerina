@@ -41,9 +41,9 @@ cd "$ROOT"
 # Catches workspaces resolve-versions.sh could not check, such as with an unresolved latest.
 check_workspace_support "${SCAN_BALLERINA_VERSION:-}" "${SCAN_TOOL_VERSION:-}" "$WORK/units.json"
 
-# BALLERINA_DEV_CENTRAL picks where the scan tool comes from. The packages still resolve their
-# dependencies from Ballerina Central, since DEV Central lacks many of the versions they lock.
-unset BALLERINA_DEV_CENTRAL
+# BALLERINA_STAGE_CENTRAL picks where the scan tool comes from. The packages still resolve their
+# dependencies from Ballerina Central, since staging Central lacks many of the versions they lock.
+unset BALLERINA_STAGE_CENTRAL
 
 SCAN_ARGS=("--exclude-tests=$(bool_setting "${EXCLUDE_TESTS:-}")" --fail-on-severity=NONE)
 INCLUDE="$(split_list "${INCLUDE_RULES:-}" | paste -sd, -)"
@@ -198,7 +198,6 @@ while IFS= read -r unit; do
     scanner_work="$WORK/scannerwork/$idx"
     rm -rf "$scanner_work"
     task_file="$scanner_work/report-task.txt"
-    protect_plugin_handoff_files "$path"
     log="$WORK/logs/sonarqube-$idx.log"
     # These override the properties file.
     user_params="$(jq -c 'objects' <<< "${SONAR_SCANNER_JSON_PARAMS:-}" 2> /dev/null || true)"

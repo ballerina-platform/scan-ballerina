@@ -11,7 +11,7 @@ inputs:
     required: false
     default: ''
   tool-version:
-    description: 'bal scan tool version: 1.0.x, for Ballerina 2201.12.x, or 1.1.0 or later, for Ballerina 2201.13.x, or latest for the latest release. bal scan 0.x needs scan-ballerina@v0. Workspaces need a version for Ballerina 2201.13.x. Empty uses the latest version compatible with the Ballerina version. With the BALLERINA_DEV_CENTRAL environment variable set to true, versions come from Ballerina DEV Central.'
+    description: 'bal scan tool version: 1.0.x, for Ballerina 2201.12.x, or 1.1.0 or later, for Ballerina 2201.13.x, or latest for the latest release. bal scan 0.x needs scan-ballerina@v0. Workspaces need a version for Ballerina 2201.13.x. Empty uses the latest version compatible with the Ballerina version. With the BALLERINA_STAGE_CENTRAL environment variable set to true, versions come from Ballerina staging Central.'
     required: false
     default: ''
   platforms:
