@@ -45,4 +45,4 @@ The SonarScanner CLI zip is checked against its SHA-256 when it is downloaded, b
 
 ## Runners
 
-The action runs on GitHub-hosted Ubuntu, macOS and Windows runners, where it uses the bash of Git for Windows. A self-hosted runner needs bash, `jq`, `curl`, `awk`, `sha256sum` or `shasum`, and `git` 2.13 or later, and for SonarQube also `unzip`, 7-Zip (`7z`) or PowerShell, which Windows runners use since they have no `unzip`. The action installs [`yq`](https://github.com/mikefarah/yq) v4 when the runner has none.
+The action runs on GitHub-hosted Ubuntu, macOS and Windows runners, where it uses the bash of Git for Windows. A self-hosted runner needs bash, `jq`, `curl`, `awk`, `sha256sum` or `shasum`, and `git` 2.13 or later, and for SonarQube also `unzip`, 7-Zip (`7z`) or PowerShell, tried in that order. GitHub-hosted Windows runners have no `unzip`, so they use 7-Zip. The action installs [`yq`](https://github.com/mikefarah/yq) v4 when the runner has none.

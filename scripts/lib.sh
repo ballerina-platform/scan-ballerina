@@ -348,6 +348,7 @@ sonar_scanner_dir() {
 
 # Extracts zip file $1 into directory $2. GitHub-hosted Windows runners have no unzip, so 7-Zip,
 # which they have, or PowerShell is used there. $3 forces one of unzip, 7z or powershell.
+# Returns 127 when no extractor is found.
 extract_zip() {
   local tool="${3:-}" t
   if [ -z "$tool" ]; then
