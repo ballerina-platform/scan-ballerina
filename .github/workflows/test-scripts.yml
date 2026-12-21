@@ -1374,6 +1374,73 @@ jobs:
             bash -c 'mkdir -p "$SCAN_WORK_DIR" && bash scripts/find-packages.sh > /dev/null && cat "$SCAN_WORK_DIR/units.json"')"
           jq -e '.[0]."scan-config"[0]."workspace-scan-toml" == "test/projects/workspace/Scan.toml"' <<< "$INFO" > /dev/null \
             || fail "The member must keep the workspace Scan.toml: $INFO"
+          # A workspace unit keeps its own Scan.toml, which holds the platforms of a workspace scan.
+          INFO="$(SCAN_WORK_DIR="$RUNNER_TEMP/workspace" SCAN_PATHS=test/projects/workspace GITHUB_OUTPUT=/dev/null \
+            bash -c 'mkdir -p "$SCAN_WORK_DIR" && bash scripts/find-packages.sh > /dev/null && cat "$SCAN_WORK_DIR/units.json"')"
+          jq -e '.[0]."scan-config" | map(.path) == ["test/projects/workspace", "test/projects/workspace/billing", "test/projects/workspace/shipping"]
+              and .[0]."scan-toml" == "test/projects/workspace/Scan.toml"' <<< "$INFO" > /dev/null \
+            || fail "The workspace unit must list its own Scan.toml before its members: $INFO"
+
+      # bal scan cannot leave a member out of a workspace scan, so excluding one only warns, and a
+      # workspace whose members are all excluded is dropped.
+      - name: Exclude members of a workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          WS=test/projects/workspace
+          # Usage: find NAME PATHS EXCLUDE-PATHS SONARQUBE. Leaves the log in $LOG and the units in $UNITS.
+          find_units() {
+            local work="$RUNNER_TEMP/exclude-members/$1"
+            mkdir -p "$work"
+            SCAN_WORK_DIR="$work" GITHUB_OUTPUT=/dev/null SCAN_PATHS="$2" EXCLUDE_PATHS="$3" SONARQUBE="$4" \
+              bash scripts/find-packages.sh > "$work/log.txt"
+            LOG="$(cat "$work/log.txt")"
+            UNITS="$(jq -c 'map(.path)' "$work/units.json")"
+          }
+
+          find_units sarif "$WS" "$WS/billing" false
+          [ "$UNITS" = '["test/projects/workspace"]' ] || fail "sarif: the workspace must still be scanned: $UNITS"
+          grep -q "::warning.*'$WS/billing' matches exclude-paths, but it is a member of the workspace '$WS'" <<< "$LOG" \
+            || fail "sarif: excluding a member must warn: $LOG"
+          ! grep -q "SonarQube" <<< "$LOG" || fail "sarif: the warning must not mention SonarQube: $LOG"
+
+          find_units sonarqube "$WS" "**/billing" true
+          grep -q "::warning.*Its findings are still uploaded to SonarQube" <<< "$LOG" \
+            || fail "sonarqube: the warning must say SonarQube still gets the member: $LOG"
+
+          find_units all-members "$WS" "$WS/*" true
+          [ "$UNITS" = '[]' ] || fail "all-members: the workspace must not be scanned: $UNITS"
+          grep -q "::notice.*Every member of the workspace '$WS' matches exclude-paths" <<< "$LOG" \
+            || fail "all-members: dropping the workspace must be noted: $LOG"
+          ! grep -q "::warning.*is a member of the workspace" <<< "$LOG" || fail "all-members: no member warning expected: $LOG"
+
+          # A glob for everything in the member excludes it as its directory does.
+          for glob in "$WS/billing/**" "**/billing/**" "$WS/billing/*"; do
+            find_units contents "$WS" "$glob" false
+            grep -q "::warning.*'$WS/billing' matches exclude-paths" <<< "$LOG" || fail "contents: '$glob' must warn: $LOG"
+          done
+          find_units all-contents "$WS" "$WS/*/**" false
+          [ "$UNITS" = '[]' ] || fail "all-contents: the workspace must not be scanned: $UNITS"
+
+          for glob in "$WS/billing/main.bal" "$WS/billing/*.bal"; do
+            find_units files "$WS" "$glob" true
+            ! grep -q "::warning.*is a member of the workspace" <<< "$LOG" || fail "files: '$glob' must not warn: $LOG"
+          done
+
+          find_units both "$WS,$WS/billing" "" false
+          [ "$UNITS" = '["test/projects/workspace"]' ] || fail "both: only the workspace must be scanned: $UNITS"
+          grep -q "::notice.*paths has '$WS/billing', a member of the workspace '$WS'" <<< "$LOG" \
+            || fail "both: the member in paths must be noted: $LOG"
+
+          # A packages item for a member names the workspace to use instead.
+          WORK="$RUNNER_TEMP/exclude-members/both"
+          if OUT="$(SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null CATEGORY=bal-scan PLATFORM_CONFIG=$'sonarqube:\n  host-url: https://sonar.example.invalid\n  token: t\n  packages:\n    - path: test/projects/workspace/billing\n      project-key: billing' \
+            bash scripts/check-sonarqube.sh)"; then
+            fail "A packages item for a member of a scanned workspace must fail: $OUT"
+          fi
+          grep -q "has the path '$WS/billing', a member of the workspace '$WS'" <<< "$OUT" \
+            || fail "The error must name the workspace: $OUT"
 
   # validate.sh tells restricted runs, those with a read-only GITHUB_TOKEN and no secrets, from the
   # event, the actor and the event file. Each case fakes them as GitHub sets them for that run.

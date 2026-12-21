@@ -4,12 +4,13 @@
 # Each unit gets a SARIF pass, and with SONARQUBE=true a SonarQube pass:
 #   - SARIF pass: bal scan --report=sarif. bal scan uses a [[platform]] entry only when
 #     --platforms names it, so Scan.toml is read as it is.
-#   - SonarQube pass: bal scan --platforms=sonarqube, with the package's resolved settings passed
+#   - SonarQube pass: bal scan --platforms=sonarqube, with the unit's resolved settings passed
 #     to SonarScanner as environment variables of that process only, and the installed
 #     SonarScanner on its path. The scan tool reads the platform plugin only from Scan.toml, so
 #     its sonarqube [[platform]] entry points to the resolved plugin for this pass only: the file
 #     is restored, or deleted when the action created it, as soon as the pass ends. So are the
-#     results files the platform plugin writes. SonarScanner works in a directory under
+#     results files the platform plugin writes. A workspace reports once, as one project, to the
+#     platforms of its own Scan.toml, so the entry goes there. SonarScanner works in a directory under
 #     SCAN_WORK_DIR, so the package's .scannerwork is never touched.
 #   - A remote Scan.toml cannot be changed, so each pass points [scan] configPath at the local copy
 #     from find-packages.sh, and Ballerina.toml is restored as soon as the pass ends.
@@ -210,6 +211,10 @@ while IFS= read -r unit; do
       '$user + {"sonar.projectKey": ."project-key", "sonar.working.directory": $work}
         + (if ."project-name" != "" then {"sonar.projectName": ."project-name"} else {} end)
         + (if $settings != "" then {"project.settings": $settings} else {} end)' <<< "$settings")"
+    # The members of a workspace, whose platforms the workspace scan ignores.
+    while IFS= read -r info; do
+      use_downloaded_scan_toml "$info"
+    done < <(jq -c --arg p "$path" '."scan-config" // [] | .[] | select(.path != $p)' <<< "$unit")
     use_plugin "$settings" "$(unit_scan_config "$unit" "$path")"
     status=0
     # Set on this process only, and credentials never appear on the command line.

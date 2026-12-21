@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Step 3 (sonarqube only): resolves each package's SonarQube settings, before anything is
-# downloaded.
+# Step 3 (sonarqube only): resolves the SonarQube settings of each package, and of each workspace
+# as one project, before anything is downloaded.
 #
 # Each setting is resolved field by field: the package's item under platform-config packages,
 # then the platform level of platform-config, then the package's Scan.toml and properties file.
@@ -42,8 +42,14 @@ ITEMS="$(jq -c -L "$SCRIPT_DIR" 'include "common"; [.packages // [] | .[] | . + 
 UNITS="$(cat "$WORK/units.json")"
 
 while IFS= read -r path; do
-  jq -e --arg p "$path" 'any(.[]; .path == $p)' <<< "$UNITS" > /dev/null \
-    || error "platform-config.sonarqube.packages has the path '$path', which matches no scanned package. Give the package directory relative to the repository root."
+  jq -e --arg p "$path" 'any(.[]; .path == $p)' <<< "$UNITS" > /dev/null && continue
+  ws="$(jq -r -L "$SCRIPT_DIR" --arg p "$path" 'include "common";
+    [.[] | select(.kind == "workspace") | .path as $ws | select(any(.members[]; join_path($ws; .) == $p)) | $ws] | first // ""' <<< "$UNITS")"
+  if [ -n "$ws" ]; then
+    error "platform-config.sonarqube.packages has the path '$path', a member of the workspace '$ws', which is scanned and reported to SonarQube as one project. Give the path '$ws' instead, or give the members in paths instead of the workspace to report each to its own project."
+  else
+    error "platform-config.sonarqube.packages has the path '$path', which matches no scanned package. Give the package directory relative to the repository root."
+  fi
 done < <(jq -r '.[].path' <<< "$ITEMS")
 
 # The platform-level project-key and project-name are for a scan of one package. With more
@@ -83,10 +89,12 @@ config_plugin() {
 RESOLVED='[]'
 while IFS= read -r unit; do
   pkg="$(jq -r '.path' <<< "$unit")"
-  if [ "$(jq -r '.kind' <<< "$unit")" = "workspace" ]; then
-    error "Package '$pkg' is a workspace. bal scan reports each workspace member to the same SonarQube project, so SonarQube is not supported for workspaces yet. Give the member package directories in paths instead of the workspace or a directory above it, or leave sonarqube out of platforms."
-    continue
-  fi
+  # A workspace reports once, as one project, to the platforms of its own Scan.toml, so it is
+  # resolved like a package from the workspace root.
+  kind="package"
+  [ "$(jq -r '.kind' <<< "$unit")" != "workspace" ] || kind="workspace"
+  label="Package '$pkg'"
+  [ "$kind" = package ] || label="Workspace '$pkg'"
 
   item="$(jq -c -L "$SCRIPT_DIR" --arg p "$pkg" 'include "common"; sonar_item($p)' <<< "$SONAR")"
   where="platform-config.sonarqube"
@@ -110,20 +118,20 @@ while IFS= read -r unit; do
     scan_toml_kind="file"
     [ -z "$scan_url" ] || scan_toml_kind="remote"
     if ! platforms="$(scan_toml_platforms "$scan_toml")"; then
-      error "Package '$pkg': could not read '$scan_toml_name' as TOML."
+      error "$label: could not read '$scan_toml_name' as TOML."
       continue
     fi
     entry="$(jq -c 'map(select(.name == "sonarqube")) | first // {}' <<< "$platforms")"
     # The SonarQube scan replaces this entry with one for the resolved plugin.
     if ! sonarqube_entry_replaceable "$scan_toml"; then
-      error "Package '$pkg': the [[platform]] entries in '$scan_toml_name' are in a form the action cannot change. Write each entry as a [[platform]] table, not an array of inline tables, with name = \"...\" on its own line and without a multi-line string that holds a line starting with '['."
+      error "$label: the [[platform]] entries in '$scan_toml_name' are in a form the action cannot change. Write each entry as a [[platform]] table, not an array of inline tables, with name = \"...\" on its own line and without a multi-line string that holds a line starting with '['."
       continue
     fi
   else
     # The SonarQube scan of a workspace member without a Scan.toml starts from the workspace's.
     ws_toml="$(jq -r '."workspace-scan-toml" // ""' <<< "$info")"
     if [ -n "$ws_toml" ] && ! sonarqube_entry_replaceable "$ws_toml"; then
-      error "Package '$pkg': the SonarQube scan of this member adds a [[platform]] entry to a copy of the workspace Scan.toml '$ws_toml', which is in a form the action cannot extend. Remove its platform entries, which bal scan ignores in a workspace Scan.toml, and any multi-line string that holds a line starting with '['."
+      error "$label: the SonarQube scan of this member adds a [[platform]] entry to a copy of the workspace Scan.toml '$ws_toml', which is in a form the action cannot extend. Write each [[platform]] entry as a table, not an array of inline tables, and remove any multi-line string that holds a line starting with '['."
       continue
     fi
   fi
@@ -144,11 +152,11 @@ while IFS= read -r unit; do
     elif [[ "$entry_path" =~ ^https:// ]]; then
       plugin="$(jq -nc --arg v "$entry_path" '{kind: "url", value: $v}')"
     elif [[ "$entry_path" =~ ^[a-zA-Z][a-zA-Z0-9+.-]*:// ]]; then
-      error "Package '$pkg': the sonarqube [[platform]] entry in '$scan_toml_name' has the path '$entry_path'. Use an https URL or a relative path."
+      error "$label: the sonarqube [[platform]] entry in '$scan_toml_name' has the path '$entry_path'. Use an https URL or a relative path."
     elif is_absolute_path "$entry_path"; then
-      error "Package '$pkg': the sonarqube [[platform]] entry in '$scan_toml_name' has the absolute path '$entry_path', which points to one machine. Use a relative path, an https URL, or set plugin-version under platform-config.sonarqube."
+      error "$label: the sonarqube [[platform]] entry in '$scan_toml_name' has the absolute path '$entry_path', which points to one machine. Use a relative path, an https URL, or set plugin-version under platform-config.sonarqube."
     elif [ ! -f "$base/$(to_unix_path "$entry_path")" ]; then
-      error "Package '$pkg': the sonarqube [[platform]] entry in '$scan_toml_name' has the path '$entry_path', which is not an existing file relative to '$base'."
+      error "$label: the sonarqube [[platform]] entry in '$scan_toml_name' has the path '$entry_path', which is not an existing file relative to '$base'."
     else
       plugin="$(jq -nc --arg v "$base/$(to_unix_path "$entry_path")" '{kind: "file", value: $v}')"
     fi
@@ -174,7 +182,7 @@ while IFS= read -r unit; do
       [ -f "$properties_file" ] || properties_file="$pkg/$(to_unix_path "$entry_properties")"
     fi
     if [ ! -f "$properties_file" ]; then
-      error "Package '$pkg': sonarProjectPropertiesPath in '$scan_toml_name' is '$entry_properties', which is not an existing file relative to '$base' or to the package."
+      error "$label: sonarProjectPropertiesPath in '$scan_toml_name' is '$entry_properties', which is not an existing file relative to '$base' or to the $kind."
       continue
     fi
   elif [ -f "$pkg/sonar-project.properties" ]; then
@@ -197,18 +205,18 @@ while IFS= read -r unit; do
 
   # 4. Validation.
   if [ -z "$host_url" ]; then
-    error "Package '$pkg' has no SonarQube server URL. Set host-url under platform-config.sonarqube or for the package under packages, or sonar.host.url in its sonar-project.properties."
+    error "$label has no SonarQube server URL. Set host-url under platform-config.sonarqube or for the $kind under packages, or sonar.host.url in its sonar-project.properties."
   elif ! [[ "$host_url" =~ ^https://[^[:space:]/]+ ]]; then
-    error "Package '$pkg' has the SonarQube server URL '$host_url' from $host_from, which is not an https URL. The token is sent to it, so only https is accepted."
+    error "$label has the SonarQube server URL '$host_url' from $host_from, which is not an https URL. The token is sent to it, so only https is accepted."
   elif [ "$host_from" != "$where.host-url" ] && [ -n "$token" ] && ! jq -e 'has("token")' <<< "$item" > /dev/null; then
     # Like host-url under packages, a server named outside platform-config needs a token of its own.
-    error "Package '$pkg' takes its SonarQube server URL from $host_from, but its token from the platform level of platform-config.sonarqube. The platform-level token is not sent to another server. Set host-url under platform-config.sonarqube, or set token for the package under packages."
+    error "$label takes its SonarQube server URL from $host_from, but its token from the platform level of platform-config.sonarqube. The platform-level token is not sent to another server. Set host-url under platform-config.sonarqube, or set token for the $kind under packages."
   fi
   if [ -z "$project_key" ]; then
-    error "Package '$pkg' has no SonarQube project key. Set project-key for it under platform-config.sonarqube.packages, or sonar.projectKey in its sonar-project.properties."
+    error "$label has no SonarQube project key. Set project-key for it under platform-config.sonarqube.packages, or sonar.projectKey in its sonar-project.properties."
   fi
   if [ -z "$token" ]; then
-    error "Package '$pkg' has no SonarQube token. Set token under platform-config.sonarqube or for the package under packages, from a secret such as \${{ secrets.SONAR_TOKEN }}."
+    error "$label has no SonarQube token. Set token under platform-config.sonarqube or for the $kind under packages, from a secret such as \${{ secrets.SONAR_TOKEN }}."
   fi
   if [[ "$plugin" == '!'* ]]; then
     error "${plugin#!}"
