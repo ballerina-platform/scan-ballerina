@@ -193,7 +193,7 @@ The action's last inner step runs even when an earlier one failed, so `result` i
 | `tool-version` | latest compatible | `bal scan` tool version: `1.0.x`, for Ballerina `2201.12.x`, or `1.1.0` or later, for Ballerina `2201.13.x`, or `latest` for the latest release. A version before `1.0.0` fails the step: use `v0` of the action for it. Empty uses the latest version compatible with the Ballerina version. A version, or `latest`, that does not support the Ballerina version fails the step. See [Versions](#versions) for what each line supports, and [Pre-releases from Ballerina DEV Central](#pre-releases-from-ballerina-dev-central) to test a version before its release. |
 | `platforms` | empty | Comma separated platforms to send the findings to: `github-code-scanning`, `sonarqube`. Any other name fails the step. Empty produces the SARIF file only. |
 | `paths` | `.` | Newline or comma separated paths to scan. Every package and workspace in these paths, including their subdirectories, is scanned, and their findings are merged into one SARIF file. A path that does not exist fails the step. |
-| `exclude-paths` | empty | Newline or comma separated globs, relative to the repository root, for packages and files to leave out. A directory excludes everything below it. `*` stays within one directory and `**` crosses directories. |
+| `exclude-paths` | empty | Newline or comma separated globs, relative to the repository root, for packages and files to leave out. A directory excludes everything below it. `*` stays within one directory and `**` crosses directories. A member of a scanned workspace cannot be left out of the workspace scan: it is still scanned, with a warning, and its findings are left out of the SARIF file, the platforms that read it and the gate, but SonarQube still receives them. A workspace whose members are all excluded is not scanned. See [Workspaces](docs/sonarqube.md#workspaces). |
 | `exclude-tests` | `true` | Leave the test sources, in `tests/` and `modules/*/tests/`, out of the scan with `bal scan --exclude-tests`, so their findings and suppressions reach no platform, SonarQube included. `false` scans them. Overrides `[analysis] excludeTests` in `Scan.toml`, and `bal scan` warns when the two differ. |
 | `category` | `bal-scan` | Name for this scan. Labels the uploaded findings, the job summary and messages. Use a different one for each scan in a job. |
 | `include-rules` | empty | Comma separated rule IDs to report, such as `ballerina:1,ballerina/crypto:1`. Empty reports every rule. |
@@ -234,7 +234,7 @@ platform-config: |
 
 ### `sonarqube`
 
-The fields at the platform level are the defaults for every scanned package. An item under `packages` can set any of them for one package, including its own `host-url` and `token`, so packages in one repository can report to different SonarQube servers or organizations.
+The fields at the platform level are the defaults for every scanned package. An item under `packages` can set any of them for one package, including its own `host-url` and `token`, so packages in one repository can report to different SonarQube servers or organizations. A workspace is one project, and its item's `path` is the workspace root.
 
 | Field | Required | Description |
 | --- | --- | --- |
@@ -247,13 +247,13 @@ The fields at the platform level are the defaults for every scanned package. An 
 | `project-name` | No | Project name. Overrides `sonar.projectName`. At the platform level, only when one package is scanned. |
 | `packages` | No | Per-package settings. Each item has a `path`, relative to the repository root, and any of the fields above. Platform level only. |
 
-Each setting of a package is resolved field by field: its `packages` item, then the platform level, then the package's `Scan.toml` and properties file. An item that sets `host-url` must also set `token`, so a token is never sent to a server it was not configured for. The platform plugin is published to GitHub Packages, so give the job `packages: read`, or set `plugin-path`. Workspaces are not supported with SonarQube yet: list their member packages in `paths` instead.
+Each setting of a package is resolved field by field: its `packages` item, then the platform level, then the package's `Scan.toml` and properties file. An item that sets `host-url` must also set `token`, so a token is never sent to a server it was not configured for. The platform plugin is published to GitHub Packages, so give the job `packages: read`, or set `plugin-path`. A workspace reports to SonarQube as one project, with its settings resolved from the workspace's `Scan.toml` and `sonar-project.properties`, in the workspace root.
 
 See [SonarQube](docs/sonarqube.md) for how each setting is resolved, workspaces, runs for forks and Dependabot, and the SonarScanner cache.
 
 ## `Scan.toml`
 
-`bal scan` reads each package's settings from `Scan.toml` in the package root, or from the file that `[scan] configPath` in `Ballerina.toml` names. A workspace member without one uses the workspace's `Scan.toml`, which cannot have `[[platform]]` entries. `bal scan` runs a `[[platform]]` entry only when `--platforms` names it, so the SARIF scan reads the file as it is. For the SonarQube scan, the action points the `sonarqube` entry to the platform plugin, and then restores the file byte for byte.
+`bal scan` reads each package's settings from `Scan.toml` in the package root, or from the file that `[scan] configPath` in `Ballerina.toml` names. A workspace member without one uses the workspace's `Scan.toml`. A workspace scan reports to the `[[platform]]` entries of the workspace's `Scan.toml` only, and ignores those of its members. `bal scan` runs a `[[platform]]` entry only when `--platforms` names it, so the SARIF scan reads the file as it is. For the SonarQube scan, the action points the `sonarqube` entry to the platform plugin, and then restores the file byte for byte.
 
 When `configPath` is an `https` URL, the action downloads the file once, right after packages are found. For each scan, the action points `configPath` in `Ballerina.toml` to that copy in its work directory, changed for the SonarQube scan, then restores `Ballerina.toml` byte for byte. Only a `configPath = "..."` line under the `[scan]` table is changed. `bal scan` reads the copy, so it does not download the file again.
 
@@ -320,6 +320,8 @@ An empty `plugin-version`, with no `plugin-path` or `Scan.toml` path, is plugin 
 
 Until `bal scan` `1.0.0` and `1.1.0` are released to Ballerina Central, they are only on Ballerina DEV Central. To use them, or to test any scan tool published to DEV Central before its release, set the environment variable `BALLERINA_DEV_CENTRAL` to `true` on the job or on the step that uses the action. `bal` itself reads it, so `bal tool pull` pulls the scan tool from DEV Central, and the action asks DEV Central for the scan tool versions: `latest`, the latest version compatible with the Ballerina version for an empty `tool-version`, and the Ballerina each version needs. Ballerina itself still comes from Ballerina Central, as `setup-ballerina` installs it from there, and `bal scan` runs without the variable, so the packages resolve their dependencies from Ballerina Central: DEV Central lacks many of the versions they lock. Use it only to test pre-releases.
 
+Only with the variable set does `tool-version` accept a pre-release of the first version of a line, such as `1.1.0-alpha.1`, or a build published from the scan tool's `main`, such as `1.1.0-20261215-115100-95b87f2`. It counts as that line's release: `1.1.0-alpha.1` needs Ballerina `2201.13.0`, as `1.1.0` does. Without the variable, such a version fails the step with an error that says to set it.
+
 ```yaml
 - uses: ballerina-platform/scan-ballerina@v1
   env:
@@ -335,7 +337,7 @@ The answers the action keeps for the rest of the job are kept apart for each Cen
 
 `v1` runs `bal scan` `1.0.0` and later only, and `v0` keeps running `bal scan` `0.x`: the `v0` tag stays where it is. To upgrade, change `@v0` to `@v1`, and check these:
 
-- **Scan tool:** `tool-version` must be empty, `latest`, or `1.0.0` or later: `1.0.x` for Ballerina `2201.12.x`, or `1.1.0` or later for `2201.13.x`, which also scans workspaces. A `0.x` version fails the step with an error that names it and points to `v0`. So does an empty `tool-version` or `latest` that Ballerina Central resolves to `0.x`; until `1.0.0` and `1.1.0` are released there, the error also says to set `BALLERINA_DEV_CENTRAL` to `true`. See [Pre-releases from Ballerina DEV Central](#pre-releases-from-ballerina-dev-central).
+- **Scan tool:** `tool-version` must be empty, `latest`, or `1.0.0` or later: `1.0.x` for Ballerina `2201.12.x`, or `1.1.0` or later for `2201.13.x`, which also scans workspaces. A `0.x` version fails the step with an error that names it and points to `v0`. So does an empty `tool-version` or `latest` that Ballerina Central resolves to `0.x`; until `1.0.0` and `1.1.0` are released there, the error also says to set `BALLERINA_DEV_CENTRAL` to `true`. A pre-release of `1.0.0` or `1.1.0` needs that variable too. See [Pre-releases from Ballerina DEV Central](#pre-releases-from-ballerina-dev-central).
 - **Platform plugin:** the default is `1.0.0-alpha.1`. A `plugin-version` before it, such as `0.4.0`, which was built for `bal scan` `0.x`, fails the step with an error that points to `v0`. A `plugin-path`, or a plugin `path` in `Scan.toml`, is not checked, so point it to a `1.x` plugin.
 - **Ballerina:** `2201.12.0` or later, as for `v0`.
 
@@ -346,7 +348,7 @@ Findings never fail the step unless you set `fail-on-severity`. Problems with th
 | Situation | Result |
 | --- | --- |
 | Invalid input, or a path that does not exist | Fails before packages are searched or anything but `yq` is downloaded |
-| Missing or invalid SonarQube settings, missing or duplicate project keys, a `packages` item that matches no package or repeats a path, or a workspace with `sonarqube` | Fails after packages are found, before anything is downloaded |
+| Missing or invalid SonarQube settings, missing or duplicate project keys, or a `packages` item that matches no package or repeats a path | Fails after packages are found, before anything is downloaded |
 | No package found | Passes with a warning, result `skipped` |
 | A workspace with Ballerina older than `2201.13.0`, or `bal scan` `1.0.x` | Fails before the tools are installed, or, when Ballerina Central cannot resolve a version, before any package is scanned |
 | A `tool-version` that is not supported, such as `0.14.0` or `1.0.0-alpha.1`, or a Ballerina for which Ballerina Central picks one, or a `plugin-version` before `1.0.0-alpha.1` | Fails before the scan tool is installed. An error for a `0.x` scan tool or plugin points to `v0` of the action |
@@ -365,7 +367,7 @@ Findings never fail the step unless you set `fail-on-severity`. Problems with th
 
 ## How it works
 
-The action is a composite action. Its logic is in the shell and `jq` scripts in [`scripts/`](scripts), which read their inputs from environment variables and can be run locally. It runs on GitHub-hosted Ubuntu, macOS and Windows runners. A self-hosted runner needs bash, `jq`, `curl`, `awk`, `sha256sum` or `shasum`, and `git` 2.13 or later, and for SonarQube also `unzip`.
+The action is a composite action. Its logic is in the shell and `jq` scripts in [`scripts/`](scripts), which read their inputs from environment variables and can be run locally. It runs on GitHub-hosted Ubuntu, macOS and Windows runners. A self-hosted runner needs bash, `jq`, `curl`, `awk`, `sha256sum` or `shasum`, and `git` 2.13 or later, and for SonarQube also `unzip` or 7-Zip (`7z`), or on Windows PowerShell.
 
 See [How it works](docs/how-it-works.md) for each step, how `Scan.toml` and `Ballerina.toml` are edited and restored, and the SonarScanner cache.
 
@@ -375,7 +377,7 @@ See [How it works](docs/how-it-works.md) for each step, how `Scan.toml` and `Bal
 - The SonarScanner CLI zip is checked against its SHA-256 on download and on every restore from the Actions cache. The cache of the servers' analyzers is saved only from trusted events. See [SonarScanner cache](docs/how-it-works.md#sonarscanner-cache).
 - Inputs reach the scripts as environment variables and are never interpolated into scripts.
 - Every `token` in `platform-config`, at the platform level and under each `packages` item, is masked, and `platform-config` is never printed. Each package's token goes to that package's scan only.
-- The action needs only `contents: read`. With `github-code-scanning`, it also needs `security-events: write`, which also lets it dismiss and reopen alerts on the default branch, and `actions: read` in private repositories. Runs for pull requests from forks never get `security-events: write`, but code scanning still accepts their uploads from `pull_request` runs. See [Failure behaviour](#failure-behaviour). With `sonarqube` and the default plugin, it also needs `packages: read`.
+- The action needs only `contents: read`. With `github-code-scanning`, it also needs `security-events: write`, which also lets it dismiss and reopen alerts on the default branch, and `actions: read` in private repositories. Runs for pull requests from forks never get `security-events: write`, but code scanning still accepts their uploads from `pull_request` runs. See [Failure behaviour](#failure-behaviour). With `sonarqube` and the default plugin, it also needs `packages: read`. In `pull_request` and `pull_request_target` runs, unless `suppression-comments` is `false`, it also needs `pull-requests: write` to comment suppressed findings on the pull request.
 
 ## License
 

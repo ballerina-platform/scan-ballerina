@@ -150,6 +150,7 @@ runs:
         SCAN_WORK_DIR: ${{ steps.validate.outputs.work-dir }}
         SCAN_PATHS: ${{ inputs.paths }}
         EXCLUDE_PATHS: ${{ inputs.exclude-paths }}
+        SONARQUBE: ${{ steps.validate.outputs.sonarqube }}
         CATEGORY: ${{ inputs.category }}
       run: bash "${GITHUB_ACTION_PATH//\\//}/scripts/find-packages.sh"
 

@@ -66,14 +66,19 @@ supported_tool_versions() {
   printf 'bal scan %s' "$(tool_lines_text)"
 }
 
-# Succeeds when the action supports scan tool version $1.
+# Succeeds when the action supports scan tool version $1. A pre-release of a line's first version,
+# such as 1.1.0-alpha.1 or 1.1.0-<timestamp>, is supported only with DEV Central, which is for
+# testing a scan tool before its release, or with $2 set to dev-central.
 tool_supported() {
-  local first below _ row
+  local lower="$1" first below _ row
+  if [ -n "$CENTRAL_CACHE_PREFIX" ] || [ "${2:-}" = dev-central ]; then
+    lower="${1%%-*}"
+  fi
   for row in "${SCAN_TOOL_ROWS[@]}"; do
     [ -n "$row" ] || continue
     read -r first below _ <<< "$row"
     # The upper bound ignores a pre-release suffix, so 1.1.0-rc1 belongs to the 1.1 line.
-    if version_ge "$1" "$first" && { [ "$below" = - ] || ! version_ge "${1%%-*}" "$below"; }; then
+    if version_ge "$lower" "$first" && { [ "$below" = - ] || ! version_ge "${1%%-*}" "$below"; }; then
       return 0
     fi
   done
@@ -89,6 +94,9 @@ V0_ACTION="ballerina-platform/scan-ballerina@v0"
 unsupported_tool_message() {
   if version_ge "${1%%-*}" "$MIN_TOOL_VERSION"; then
     printf '%s, which is not supported. The action supports %s. Set one of these, or leave tool-version empty to use the latest version compatible with the Ballerina version.' "$2" "$(supported_tool_versions)"
+    if [ -z "$CENTRAL_CACHE_PREFIX" ] && tool_supported "$1" dev-central; then
+      printf ' To test the pre-release %s, set the environment variable BALLERINA_DEV_CENTRAL to true.' "$1"
+    fi
     return
   fi
   printf '%s, but this version of the action supports bal scan %s and later only. Use %s for bal scan %s, or set tool-version to %s or later.' \
@@ -336,6 +344,34 @@ sonar_scanner_dist() {
 # The installed SonarScanner CLI.
 sonar_scanner_dir() {
   printf '%s/sonar-scanner-%s-%s' "$(tool_cache_dir)" "$PINNED_SONAR_SCANNER_VERSION" "$1"
+}
+
+# Extracts zip file $1 into directory $2. GitHub-hosted Windows runners have no unzip, so 7-Zip,
+# which they have, or PowerShell is used there. $3 forces one of unzip, 7z or powershell.
+# Returns 127 when no extractor is found.
+extract_zip() {
+  local tool="${3:-}" t candidates=(unzip 7z)
+  # Expand-Archive drops the execute bits that the JRE's helpers need on Linux and macOS.
+  [ "$(sonar_scanner_dist 2> /dev/null || true)" != windows-x64 ] || candidates+=(powershell pwsh)
+  if [ -z "$tool" ]; then
+    for t in "${candidates[@]}"; do
+      if command -v "$t" > /dev/null 2>&1; then
+        tool="$t"
+        break
+      fi
+    done
+  fi
+  mkdir -p "$2"
+  case "$tool" in
+    unzip) unzip -q "$1" -d "$2" ;;
+    7z) 7z x -y -bd "-o$(to_native_path "$2")" "$(to_native_path "$1")" > /dev/null ;;
+    powershell | pwsh)
+      # The paths go through the environment, so that no quoting can break the command.
+      ZIP_FILE="$(to_native_path "$1")" ZIP_DEST="$(to_native_path "$2")" "$tool" -NoProfile -NonInteractive -Command \
+        '$ErrorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; Expand-Archive -LiteralPath $env:ZIP_FILE -DestinationPath $env:ZIP_DEST -Force'
+      ;;
+    *) return 127 ;;
+  esac
 }
 
 # The SonarScanner download, which the Actions cache holds so that its checksum is verified on restore.

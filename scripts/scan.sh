@@ -4,12 +4,14 @@
 # Each unit gets a SARIF pass, and with SONARQUBE=true a SonarQube pass:
 #   - SARIF pass: bal scan --report=sarif. bal scan uses a [[platform]] entry only when
 #     --platforms names it, so Scan.toml is read as it is.
-#   - SonarQube pass: bal scan --platforms=sonarqube, with the package's resolved settings passed
+#   - SonarQube pass: bal scan --platforms=sonarqube, with the unit's resolved settings passed
 #     to SonarScanner as environment variables of that process only, and the installed
 #     SonarScanner on its path. The scan tool reads the platform plugin only from Scan.toml, so
 #     its sonarqube [[platform]] entry points to the resolved plugin for this pass only: the file
 #     is restored, or deleted when the action created it, as soon as the pass ends. So are the
-#     results file the platform plugin writes and the .scannerwork directory of SonarScanner.
+#     results files the platform plugin writes. A workspace reports once, as one project, to the
+#     platforms of its own Scan.toml, so the entry goes there. SonarScanner works in a directory under
+#     SCAN_WORK_DIR, so the package's .scannerwork is never touched.
 #   - A remote Scan.toml cannot be changed, so each pass points [scan] configPath at the local copy
 #     from find-packages.sh, and Ballerina.toml is restored as soon as the pass ends.
 # Both passes set --exclude-tests from the input, and --fail-on-severity=NONE since report.sh gates.
@@ -31,6 +33,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib.sh"
 
 WORK="${SCAN_WORK_DIR:?SCAN_WORK_DIR is not set}"
+# Absolute, since bal scan runs in each package and SonarScanner writes its receipt under WORK.
+WORK="$(cd "$WORK" && pwd)"
 ROOT="$(workspace_root)"
 cd "$ROOT"
 
@@ -189,18 +193,12 @@ while IFS= read -r unit; do
     settings="$(jq -c --arg p "$path" 'map(select(.package == $p)) | first' "$WORK/sonarqube.json")"
     echo "::group::bal scan $path (report to SonarQube project $(jq -r '."project-key"' <<< "$settings"))"
     properties_file="$(jq -r '."properties-file"' <<< "$settings")"
-    # SonarScanner runs from the package directory and keeps its files in .scannerwork under the
-    # project base directory, which the properties file can move.
-    base_dir="$path"
-    base_prop="$(read_property "$properties_file" sonar.projectBaseDir)"
-    if [ -n "$base_prop" ]; then
-      base_dir="$path/$(to_unix_path "$base_prop")"
-      is_absolute_path "$base_prop" && base_dir="$(to_unix_path "$base_prop")"
-    fi
-    task_file="$base_dir/.scannerwork/report-task.txt"
-    protect "$base_dir/.scannerwork"
+    # SonarScanner empties its working directory when it starts, so it is kept out of the package,
+    # where it would be .scannerwork and delete the user's files in it.
+    scanner_work="$WORK/scannerwork/$idx"
+    rm -rf "$scanner_work"
+    task_file="$scanner_work/report-task.txt"
     protect_plugin_handoff_files "$path"
-    rm -f "$task_file"
     log="$WORK/logs/sonarqube-$idx.log"
     # These override the properties file.
     user_params="$(jq -c 'objects' <<< "${SONAR_SCANNER_JSON_PARAMS:-}" 2> /dev/null || true)"
@@ -210,10 +208,15 @@ while IFS= read -r unit; do
     fi
     params="$(jq -c \
       --arg settings "$(to_native_path "$properties_file")" \
+      --arg work "$(to_native_path "$scanner_work")" \
       --argjson user "$user_params" \
-      '$user + {"sonar.projectKey": ."project-key"}
+      '$user + {"sonar.projectKey": ."project-key", "sonar.working.directory": $work}
         + (if ."project-name" != "" then {"sonar.projectName": ."project-name"} else {} end)
         + (if $settings != "" then {"project.settings": $settings} else {} end)' <<< "$settings")"
+    # The members of a workspace, whose platforms the workspace scan ignores.
+    while IFS= read -r info; do
+      use_downloaded_scan_toml "$info"
+    done < <(jq -c --arg p "$path" '."scan-config" // [] | .[] | select(.path != $p)' <<< "$unit")
     use_plugin "$settings" "$(unit_scan_config "$unit" "$path")"
     status=0
     # Set on this process only, and credentials never appear on the command line.
@@ -227,7 +230,7 @@ while IFS= read -r unit; do
       run_bal_scan "$path" "$log" --platforms=sonarqube "${SCAN_ARGS[@]}" || status=$?
     # The platform plugin does not fail bal scan when SonarScanner fails. SonarScanner writes
     # report-task.txt, with the ID of the server's background task, only once the server has
-    # accepted the analysis, so that file decides. It is read before .scannerwork is removed.
+    # accepted the analysis, so that file decides.
     task_id="$(read_property "$task_file" ceTaskId)"
     dashboard="$(read_property "$task_file" dashboardUrl | sed 's/\\:/:/g')"
     restore_files

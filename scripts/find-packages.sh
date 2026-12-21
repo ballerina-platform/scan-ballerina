@@ -3,12 +3,13 @@
 #
 # Each entry in SCAN_PATHS is a package or a directory searched for Ballerina.toml, skipping
 # target, build and .git. A workspace is scanned as one unit from its root, so its member
-# packages are not scanned again on their own. Units matching EXCLUDE_PATHS are dropped. Each
+# packages are not scanned again on their own. Units matching EXCLUDE_PATHS are dropped; a member
+# of a scanned workspace that matches is still scanned, with a warning. Each
 # package's remote Scan.toml is downloaded to the work directory, and a package whose Scan.toml
 # settings cannot be used fails the step. Files that an earlier
 # run left changed, because it stopped before restoring them, are restored first.
 #
-# Inputs (environment): SCAN_WORK_DIR, SCAN_PATHS, EXCLUDE_PATHS, CATEGORY.
+# Inputs (environment): SCAN_WORK_DIR, SCAN_PATHS, EXCLUDE_PATHS, SONARQUBE, CATEGORY.
 # Writes: $SCAN_WORK_DIR/units.json, a list of {path, kind, members}, with paths relative to
 # the repository root.
 # Outputs: count (units to scan).
@@ -49,13 +50,47 @@ if [ "${#FOUND[@]}" -gt 0 ]; then
 fi
 
 EXCLUDES="$(split_list "${EXCLUDE_PATHS:-}" | jq -R . | jq -sc .)"
-UNITS="$(jq -c -L "$SCRIPT_DIR" --argjson excludes "$EXCLUDES" '
+# bal scan cannot leave a member out of a workspace scan, so exclude-paths drops only its findings.
+# A workspace whose members are all excluded is excluded itself.
+# A glob such as ws/billing/**, ws/billing/* or ws/billing/?* covers everything in the member without
+# matching its directory, so it counts when its last segment matches every name, only "*" with at
+# most one "?", and the part before that segment matches the directory.
+WS_EXCLUDES="$(jq -c -L "$SCRIPT_DIR" --argjson excludes "$EXCLUDES" 'include "common";
+  def member_excluded: excluded($excludes)
+    or excluded([$excludes[] | sub("/+$"; "") | select(test("/(\\*+|\\*+\\?\\**|\\**\\?\\*+)$"))
+      | sub("/(\\*+|\\*+\\?\\**|\\**\\?\\*+)$"; "")]);
+  [.[] | select(.kind == "workspace" and (.path | excluded($excludes) | not))
+    | .path as $ws | [.members[] | join_path($ws; .)] as $members
+    | {path: $ws, all: (($members | length) > 0 and all($members[]; member_excluded)),
+       excluded: [$members[] | select(member_excluded)]}]' <<< "$UNITS")"
+while IFS= read -r ws; do
+  log_notice "Every member of the workspace '$ws' matches exclude-paths, so the workspace is not scanned."
+done < <(jq -r '.[] | select(.all) | .path' <<< "$WS_EXCLUDES")
+while IFS=$'\t' read -r ws member; do
+  message="'$member' matches exclude-paths, but it is a member of the workspace '$ws', which is scanned as a whole. It is still built and scanned, so its errors still fail the scan; its findings are left out of the SARIF file, the platforms that read it and the gate."
+  [ "${SONARQUBE:-false}" != true ] \
+    || message="$message Its findings are still uploaded to SonarQube, which receives the whole workspace. To leave it out of SonarQube, give the other members in paths instead of the workspace."
+  log_warning "$message"
+done < <(jq -r '.[] | select(.all | not) | .path as $ws | .excluded[] | [$ws, .] | @tsv' <<< "$WS_EXCLUDES")
+UNITS="$(jq -c -L "$SCRIPT_DIR" --argjson excludes "$EXCLUDES" --argjson ws "$WS_EXCLUDES" '
   include "common";
   ([.[] | select(.kind == "workspace") | .path as $ws | .members[] | join_path($ws; .)]) as $covered
+  | [$ws[] | select(.all) | .path] as $emptied
   | map(select(
       (.kind == "workspace" or (.path | IN($covered[]) | not))
-      and (.path | excluded($excludes) | not)))
+      and (.path | excluded($excludes) | not)
+      and (.path | IN($emptied[]) | not)))
 ' <<< "$UNITS")"
+
+# A path given in paths that is in a member of a scanned workspace adds nothing on its own.
+PATH_DIRS="$(while IFS= read -r p; do repo_relative_dir "$p"; echo; done < <(split_list "${SCAN_PATHS:-.}") | jq -R . | jq -sc .)"
+while IFS=$'\t' read -r p member ws; do
+  where="'$p', a member"
+  [ "$p" = "$member" ] || where="'$p', which is in '$member', a member"
+  log_notice "paths has $where of the workspace '$ws'. The workspace is scanned as a whole, with the platforms of its own Scan.toml."
+done < <(jq -r -L "$SCRIPT_DIR" --argjson paths "$PATH_DIRS" 'include "common";
+  .[] | select(.kind == "workspace") | .path as $ws | .members[] | join_path($ws; .) as $m
+    | $paths[] | select(. == $m or startswith($m + "/")) | [., $m, $ws] | @tsv' <<< "$UNITS")
 
 COUNT="$(jq 'length' <<< "$UNITS")"
 
@@ -112,12 +147,15 @@ PROBLEMS=()
 # each package without its own.
 WS_INFOS='{}'
 PKG_WS='{}'
+# A workspace unit lists the workspace itself before its members: its Scan.toml holds the platforms
+# of a workspace scan.
 INFOS="$(while IFS= read -r pkg; do
   [ -d "$pkg" ] || continue
   scan_config_info "$pkg"
 done < <(jq -r -L "$SCRIPT_DIR" 'include "common";
-  .[] | if .kind == "workspace" then .path as $ws | .members[] | join_path($ws; .) else .path end' <<< "$UNITS") \
+  .[] | if .kind == "workspace" then .path, (.path as $ws | .members[] | join_path($ws; .)) else .path end' <<< "$UNITS") \
   | jq -sc '.')"
+WS_UNITS="$(jq -c '[.[] | select(.kind == "workspace") | .path]' <<< "$UNITS")"
 # The workspace of each member of a workspace unit, so only packages scanned on their own need
 # enclosing_workspace to walk up their ancestors.
 MEMBER_WS="$(jq -c -L "$SCRIPT_DIR" 'include "common";
@@ -127,6 +165,10 @@ while IFS= read -r info; do
   problem="$(scan_config_problem "$info")"
   [ -z "$problem" ] || PROBLEMS+=("$problem")
   read_scan_config "$info"
+  if jq -e --arg p "$SCAN_PKG" 'index($p) != null' <<< "$WS_UNITS" > /dev/null; then
+    WS_INFOS="$(jq -c --arg w "$SCAN_PKG" --argjson i "$info" '. + {($w): $i}' <<< "$WS_INFOS")"
+    continue
+  fi
   # bal scan reads the workspace Scan.toml for a member without its own. The SonarQube scan writes
   # one for such a member, so it starts from the workspace's to keep its settings.
   [ -n "$SCAN_TOML" ] && continue
@@ -153,7 +195,7 @@ fi
 # Ballerina.toml again.
 jq -L "$SCRIPT_DIR" --argjson infos "$INFOS" 'include "common";
   map(. as $u
-    | (if .kind == "workspace" then [.members[] | join_path($u.path; .)] else [.path] end) as $pkgs
+    | (if .kind == "workspace" then [.path, (.members[] | join_path($u.path; .))] else [.path] end) as $pkgs
     | . + {"scan-config": [$infos[] | select(.path | IN($pkgs[]))]})' <<< "$UNITS" > "$WORK/units.json"
 
 set_output count "$COUNT"

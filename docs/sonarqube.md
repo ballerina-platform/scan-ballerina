@@ -19,9 +19,15 @@ The platform plugin is published to GitHub Packages, which needs a token with `r
 
 ## Workspaces
 
-SonarQube is not supported for workspaces yet, and a workspace in `paths` fails the step when `sonarqube` is selected. `bal scan` reports each member of a workspace in its own SonarScanner run, all with the one project key of the process, so each member's analysis would replace the previous one.
+A workspace reports to SonarQube as one project. `bal scan` scans every member, then runs SonarScanner once from the workspace root, with the findings of every member, and reports only to the `[[platform]]` entries of the workspace's `Scan.toml`. A `sonarqube` entry in a member's own `Scan.toml` is ignored, and `bal scan` warns about it.
 
-Instead, list the member package directories in `paths`, rather than the workspace or a directory above it, so that the workspace's `Ballerina.toml` is not found. `exclude-paths` does not help here, since excluding the workspace directory also excludes its members. For a member without a `Scan.toml` of its own, the `Scan.toml` the SonarQube scan writes starts from a copy of the workspace's, so its `[rule]`, `[analysis]` and `[suppression]` settings still apply. Workspaces are fully supported for the SARIF file.
+The workspace's settings are resolved as a package's are, from the workspace root: its `packages` item has the workspace's path, and its `Scan.toml` and `sonar-project.properties` are those in the workspace root, or the `Scan.toml` that `[scan] configPath` in the workspace's `Ballerina.toml` names. For the SonarQube scan, the action points the `sonarqube` entry of the workspace's `Scan.toml` to the platform plugin, or creates the file when the workspace has none, and then restores it.
+
+When `paths` has both a workspace and one of its members, or a directory inside a member, only the workspace is scanned, with a notice, and it reports with the platforms of its own `Scan.toml`. A `packages` item has the workspace's path: an item with the path of one of its members fails the step.
+
+`bal scan` cannot leave a member out of a workspace scan. A member that `exclude-paths` matches is still built and scanned, so its errors still fail the scan, and the action warns about it. Its findings are left out of the SARIF file and the gate, but SonarQube still receives them, since it receives the whole workspace. A workspace whose members are all excluded is not scanned, with a notice. `packages-scanned` counts every member that is scanned, excluded or not.
+
+To report each member to a project of its own instead, or to leave a member out of SonarQube, list the member package directories in `paths`, rather than the workspace or a directory above it, and give each its own project key. `bal scan` then scans each member as a package, with its own `Scan.toml`. For a member without a `Scan.toml` of its own, the `Scan.toml` the SonarQube scan writes starts from a copy of the workspace's, without its `sonarqube` entry, so its `[rule]`, `[analysis]` and `[suppression]` settings still apply.
 
 ## Forks and Dependabot
 
@@ -35,7 +41,7 @@ The action still tries the upload to code scanning, which accepts uploads with a
 
 ## Excluded files
 
-With `exclude-tests: true`, `bal scan` leaves the test sources out, so SonarQube receives no findings in them either. A package that `exclude-paths` excludes is not scanned at all, so it reaches neither the SARIF file nor SonarQube. Files that `exclude-paths` excludes within a scanned package are dropped from the SARIF file only, so SonarQube still receives their findings. The plugin sets `sonar.exclusions` on the SonarScanner command line, to leave out non-Ballerina files and the test directories, and that replaces any `sonar.exclusions` in the properties file or `SONAR_SCANNER_JSON_PARAMS`, with a warning from the action. To keep the findings of those files out of SonarQube, ignore them with `sonar.issue.ignore.multicriteria` in the properties file, or with **Ignore Issues on Multiple Criteria** in the project's analysis scope settings in SonarQube.
+With `exclude-tests: true`, `bal scan` leaves the test sources out, so SonarQube receives no findings in them either. A package that `exclude-paths` excludes is not scanned at all, so it reaches neither the SARIF file nor SonarQube. A member of a scanned workspace is the exception: it is still scanned and reaches SonarQube, as [Workspaces](#workspaces) describes. Files that `exclude-paths` excludes within a scanned package are dropped from the SARIF file only, so SonarQube still receives their findings. The plugin sets `sonar.exclusions` on the SonarScanner command line, to leave out non-Ballerina files and the test directories, and that replaces any `sonar.exclusions` in the properties file or `SONAR_SCANNER_JSON_PARAMS`, with a warning from the action. To keep the findings of those files out of SonarQube, ignore them with `sonar.issue.ignore.multicriteria` in the properties file, or with **Ignore Issues on Multiple Criteria** in the project's analysis scope settings in SonarQube.
 
 ## Cache
 
