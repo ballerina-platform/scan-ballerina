@@ -45,7 +45,7 @@ if [ "$TOOL" = latest ]; then
   TOOL="$(latest_tool_version)" \
     || die "Could not ask Ballerina Central for the latest bal scan. Set tool-version to a version, or leave it empty to use the latest version compatible with the Ballerina version."
   echo "The latest bal scan is $TOOL."
-  tool_supported "$TOOL" || die "$(unsupported_tool_message "$TOOL" "tool-version is latest, which Ballerina Central resolved to bal scan $TOOL" resolved)"
+  tool_supported "$TOOL" || die "$(unsupported_tool_message "$TOOL" "tool-version is latest, which Ballerina Central resolved to bal scan $TOOL")"
 fi
 TOOL_NAME="bal scan $TOOL"
 [ "$WANTED_TOOL" != latest ] || TOOL_NAME="the latest bal scan, $TOOL,"

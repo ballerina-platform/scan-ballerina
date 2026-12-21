@@ -41,10 +41,6 @@ cd "$ROOT"
 # Catches workspaces resolve-versions.sh could not check, such as with an unresolved latest.
 check_workspace_support "${SCAN_BALLERINA_VERSION:-}" "${SCAN_TOOL_VERSION:-}" "$WORK/units.json"
 
-# BALLERINA_STAGE_CENTRAL picks where the scan tool comes from. The packages still resolve their
-# dependencies from Ballerina Central, since staging Central lacks many of the versions they lock.
-unset BALLERINA_STAGE_CENTRAL
-
 SCAN_ARGS=("--exclude-tests=$(bool_setting "${EXCLUDE_TESTS:-}")" --fail-on-severity=NONE)
 EXCLUDES="$(split_list "${EXCLUDE_PATHS:-}" | jq -R . | jq -sc .)"
 INCLUDE="$(split_list "${INCLUDE_RULES:-}" | paste -sd, -)"
