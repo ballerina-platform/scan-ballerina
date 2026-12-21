@@ -493,4 +493,3 @@ runs:
         GCS_SKIPPED: ${{ steps.upload.outcome == 'failure' && steps.upload.conclusion == 'success' }}
         SONARQUBE_SKIPPED: ${{ steps.validate.outputs.sonarqube-skipped }}
       run: bash "${GITHUB_ACTION_PATH//\\//}/scripts/report.sh"
-fsdf
