@@ -350,9 +350,11 @@ sonar_scanner_dir() {
 # which they have, or PowerShell is used there. $3 forces one of unzip, 7z or powershell.
 # Returns 127 when no extractor is found.
 extract_zip() {
-  local tool="${3:-}" t
+  local tool="${3:-}" t candidates=(unzip 7z)
+  # Expand-Archive drops the execute bits that the JRE's helpers need on Linux and macOS.
+  [ "$(sonar_scanner_dist 2> /dev/null || true)" != windows-x64 ] || candidates+=(powershell pwsh)
   if [ -z "$tool" ]; then
-    for t in unzip 7z powershell pwsh; do
+    for t in "${candidates[@]}"; do
       if command -v "$t" > /dev/null 2>&1; then
         tool="$t"
         break

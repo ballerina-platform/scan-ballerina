@@ -125,7 +125,7 @@ if [ ! -x "$DIR/bin/sonar-scanner" ] && [ ! -f "$DIR/bin/sonar-scanner.bat" ]; t
   EXTRACT="$(mktemp -d "$CACHE/sonar-scanner-extract.XXXXXX")"
   STATUS=0
   extract_zip "$ZIP" "$EXTRACT" || STATUS=$?
-  [ "$STATUS" -ne 127 ] || die "The runner has no tool to extract the SonarScanner $VERSION archive for $DIST. Install unzip, 7-Zip or PowerShell on it."
+  [ "$STATUS" -ne 127 ] || die "The runner has no tool to extract the SonarScanner $VERSION archive for $DIST. Install unzip or 7-Zip on it, or PowerShell on a Windows runner."
   [ "$STATUS" -eq 0 ] || die "Could not extract the SonarScanner $VERSION archive for $DIST."
   # The archive holds a single top-level directory.
   TOP="$(find "$EXTRACT" -mindepth 1 -maxdepth 1 -type d | head -n1)"

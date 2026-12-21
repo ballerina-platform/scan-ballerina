@@ -367,7 +367,7 @@ Findings never fail the step unless you set `fail-on-severity`. Problems with th
 
 ## How it works
 
-The action is a composite action. Its logic is in the shell and `jq` scripts in [`scripts/`](scripts), which read their inputs from environment variables and can be run locally. It runs on GitHub-hosted Ubuntu, macOS and Windows runners. A self-hosted runner needs bash, `jq`, `curl`, `awk`, `sha256sum` or `shasum`, and `git` 2.13 or later, and for SonarQube also `unzip`, 7-Zip (`7z`) or PowerShell.
+The action is a composite action. Its logic is in the shell and `jq` scripts in [`scripts/`](scripts), which read their inputs from environment variables and can be run locally. It runs on GitHub-hosted Ubuntu, macOS and Windows runners. A self-hosted runner needs bash, `jq`, `curl`, `awk`, `sha256sum` or `shasum`, and `git` 2.13 or later, and for SonarQube also `unzip` or 7-Zip (`7z`), or on Windows PowerShell.
 
 See [How it works](docs/how-it-works.md) for each step, how `Scan.toml` and `Ballerina.toml` are edited and restored, and the SonarScanner cache.
 
