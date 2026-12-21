@@ -52,11 +52,13 @@ fi
 EXCLUDES="$(split_list "${EXCLUDE_PATHS:-}" | jq -R . | jq -sc .)"
 # bal scan cannot leave a member out of a workspace scan, so exclude-paths drops only its findings.
 # A workspace whose members are all excluded is excluded itself.
-# A glob such as ws/billing/** or ws/billing/* covers everything in the member without matching its
-# directory, so it counts when the part before its last /** or /* matches the directory.
+# A glob such as ws/billing/**, ws/billing/* or ws/billing/?* covers everything in the member without
+# matching its directory, so it counts when its last segment matches every name, only "*" with at
+# most one "?", and the part before that segment matches the directory.
 WS_EXCLUDES="$(jq -c -L "$SCRIPT_DIR" --argjson excludes "$EXCLUDES" 'include "common";
   def member_excluded: excluded($excludes)
-    or excluded([$excludes[] | sub("/+$"; "") | select(test("/\\*\\*?$")) | sub("/\\*\\*?$"; "")]);
+    or excluded([$excludes[] | sub("/+$"; "") | select(test("/(\\*+|\\*+\\?\\**|\\**\\?\\*+)$"))
+      | sub("/(\\*+|\\*+\\?\\**|\\**\\?\\*+)$"; "")]);
   [.[] | select(.kind == "workspace" and (.path | excluded($excludes) | not))
     | .path as $ws | [.members[] | join_path($ws; .)] as $members
     | {path: $ws, all: (($members | length) > 0 and all($members[]; member_excluded)),

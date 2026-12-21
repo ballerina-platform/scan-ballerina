@@ -33,6 +33,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib.sh"
 
 WORK="${SCAN_WORK_DIR:?SCAN_WORK_DIR is not set}"
+# Absolute, since bal scan runs in each package and SonarScanner writes its receipt under WORK.
+WORK="$(cd "$WORK" && pwd)"
 ROOT="$(workspace_root)"
 cd "$ROOT"
 

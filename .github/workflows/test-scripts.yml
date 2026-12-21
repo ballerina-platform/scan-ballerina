@@ -1416,15 +1416,17 @@ jobs:
           ! grep -q "::warning.*is a member of the workspace" <<< "$LOG" || fail "all-members: no member warning expected: $LOG"
 
           # A glob for everything in the member excludes it as its directory does.
-          for glob in "$WS/billing/**" "**/billing/**" "$WS/billing/*"; do
+          for glob in "$WS/billing/**" "**/billing/**" "$WS/billing/*" "$WS/billing/?*" "$WS/billing/*?"; do
             find_units contents "$WS" "$glob" false
             grep -q "::warning.*'$WS/billing' matches exclude-paths" <<< "$LOG" || fail "contents: '$glob' must warn: $LOG"
           done
-          find_units all-contents "$WS" "$WS/*/**" false
-          [ "$UNITS" = '[]' ] || fail "all-contents: the workspace must not be scanned: $UNITS"
+          for glob in "$WS/*/**" "$WS/*/?*"; do
+            find_units all-contents "$WS" "$glob" false
+            [ "$UNITS" = '[]' ] || fail "all-contents: '$glob' must leave the workspace out: $UNITS"
+          done
 
           # A glob that matches only some names in a member, such as one-character names, leaves it in.
-          for glob in "$WS/billing/main.bal" "$WS/billing/*.bal" "$WS/*/?"; do
+          for glob in "$WS/billing/main.bal" "$WS/billing/*.bal" "$WS/*/?" "$WS/*/??*"; do
             find_units files "$WS" "$glob" true
             [ "$UNITS" = '["test/projects/workspace"]' ] || fail "files: '$glob' must keep the workspace: $UNITS"
             ! grep -q "::warning.*is a member of the workspace" <<< "$LOG" || fail "files: '$glob' must not warn: $LOG"
