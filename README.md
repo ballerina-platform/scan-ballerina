@@ -338,7 +338,7 @@ The answers the action keeps for the rest of the job are kept apart for each Cen
 `v1` runs `bal scan` `1.0.0` and later only, and `v0` keeps running `bal scan` `0.x`: the `v0` tag stays where it is. To upgrade, change `@v0` to `@v1`, and check these:
 
 - **Scan tool:** `tool-version` must be empty, `latest`, or `1.0.0` or later: `1.0.x` for Ballerina `2201.12.x`, or `1.1.0` or later for `2201.13.x`, which also scans workspaces. A `0.x` version fails the step with an error that names it and points to `v0`. So does an empty `tool-version` or `latest` that Ballerina Central resolves to `0.x`; until `1.0.0` and `1.1.0` are released there, the error also says to set `BALLERINA_STAGE_CENTRAL` to `true`. A pre-release of `1.0.0` or `1.1.0` needs that variable too. See [Pre-releases from Ballerina staging Central](#pre-releases-from-ballerina-staging-central).
-- **Platform plugin:** the default is `1.0.0-beta.1`. A `plugin-version` before it, such as `0.4.0`, which was built for `bal scan` `0.x`, fails the step with an error that points to `v0`. A `plugin-path`, or a plugin `path` in `Scan.toml`, is not checked, so point it to a `1.x` plugin.
+- **Platform plugin:** the default is `1.0.0-beta.1`. A `plugin-version` before it, such as `0.4.0`, which was built for `bal scan` `0.x`, fails the step with an error that points to `v0`. A `plugin-path`, or a plugin `path` in `Scan.toml`, is not checked, so point it to plugin `1.0.0-beta.1` or later.
 - **Ballerina:** `2201.12.0` or later, as for `v0`.
 
 ## Failure behaviour
