@@ -67,11 +67,11 @@ supported_tool_versions() {
 }
 
 # Succeeds when the action supports scan tool version $1. A pre-release of a line's first version,
-# such as 1.1.0-alpha.1 or 1.1.0-<timestamp>, is supported only with DEV Central, which is for
-# testing a scan tool before its release, or with $2 set to dev-central.
+# such as 1.1.0-beta.1 or 1.1.0-<timestamp>, is supported only with staging Central, which is for
+# testing a scan tool before its release, or with $2 set to stage-central.
 tool_supported() {
   local lower="$1" first below _ row
-  if [ -n "$CENTRAL_CACHE_PREFIX" ] || [ "${2:-}" = dev-central ]; then
+  if [ -n "$CENTRAL_CACHE_PREFIX" ] || [ "${2:-}" = stage-central ]; then
     lower="${1%%-*}"
   fi
   for row in "${SCAN_TOOL_ROWS[@]}"; do
@@ -90,12 +90,12 @@ V0_ACTION="ballerina-platform/scan-ballerina@v0"
 
 # Prints the error for scan tool version $1, which the action does not support. $2 says where the
 # version came from, such as "tool-version is 0.14.0". With $3 set to resolved, Ballerina Central
-# chose it, so the error points to DEV Central, where bal scan 1.x is until its release.
+# chose it, so the error points to staging Central, where bal scan 1.x is until its release.
 unsupported_tool_message() {
   if version_ge "${1%%-*}" "$MIN_TOOL_VERSION"; then
     printf '%s, which is not supported. The action supports %s. Set one of these, or leave tool-version empty to use the latest version compatible with the Ballerina version.' "$2" "$(supported_tool_versions)"
-    if [ -z "$CENTRAL_CACHE_PREFIX" ] && tool_supported "$1" dev-central; then
-      printf ' To test the pre-release %s, set the environment variable BALLERINA_DEV_CENTRAL to true.' "$1"
+    if [ -z "$CENTRAL_CACHE_PREFIX" ] && tool_supported "$1" stage-central; then
+      printf ' To test the pre-release %s, set the environment variable BALLERINA_STAGE_CENTRAL to true.' "$1"
     fi
     return
   fi
@@ -103,7 +103,7 @@ unsupported_tool_message() {
     "$2" "$MIN_TOOL_VERSION" "$V0_ACTION" "$1" "$MIN_TOOL_VERSION"
   # TODO: Remove once bal scan 1.0.0 and 1.1.0 are released to Ballerina Central.
   if [ "${3:-}" = resolved ] && [ -z "$CENTRAL_CACHE_PREFIX" ]; then
-    printf ' During the bal scan 1.x alpha, 1.x may be only on Ballerina DEV Central: set the environment variable BALLERINA_DEV_CENTRAL to true to use it.'
+    printf ' During the bal scan 1.x beta, 1.x may be only on Ballerina staging Central: set the environment variable BALLERINA_STAGE_CENTRAL to true to use it.'
   fi
 }
 
@@ -121,13 +121,14 @@ bool_setting() {
   [ "$(trim "$1")" = false ] && echo false || echo true
 }
 
-# bal pulls packages and tools from Ballerina DEV Central when BALLERINA_DEV_CENTRAL is true, in any
-# case, as for testing a pre-release, so the registry calls follow it. The answers cached for a job
-# are kept apart per Central, so that a DEV Central answer is never used for Ballerina Central.
-case "${BALLERINA_DEV_CENTRAL:-}" in
+# bal pulls packages and tools from Ballerina staging Central when BALLERINA_STAGE_CENTRAL is true,
+# in any case, as for testing a pre-release, so the registry calls follow it. The answers cached for
+# a job are kept apart per Central, so that a staging Central answer is never used for Ballerina
+# Central.
+case "${BALLERINA_STAGE_CENTRAL:-}" in
   [Tt][Rr][Uu][Ee])
-    CENTRAL_REGISTRY_URL="https://api.dev-central.ballerina.io/2.0/registry"
-    CENTRAL_CACHE_PREFIX="dev-central-"
+    CENTRAL_REGISTRY_URL="https://api.staging-central.ballerina.io/2.0/registry"
+    CENTRAL_CACHE_PREFIX="stage-central-"
     ;;
   *)
     CENTRAL_REGISTRY_URL="https://api.central.ballerina.io/2.0/registry"
@@ -140,8 +141,8 @@ CENTRAL_TOOLS_URL="$CENTRAL_REGISTRY_URL/tools"
 CENTRAL_PLATFORM="java21"
 # The Central APIs for the latest Ballerina, which setup-ballerina also uses, and for every
 # published scan tool version, with each version's details under $CENTRAL_SCAN_TOOL_VERSIONS_URL/<version>.
-# Ballerina comes from Ballerina Central with DEV Central too: setup-ballerina installs it from
-# there, and DEV Central does not keep its latest distribution up to date.
+# Ballerina comes from Ballerina Central with staging Central too: setup-ballerina installs it from
+# there, and staging Central does not keep its latest distribution up to date.
 CENTRAL_LATEST_BALLERINA_URL="https://api.central.ballerina.io/2.0/update-tool/distributions/latest?version=2201.0.0"
 CENTRAL_SCAN_TOOL_VERSIONS_URL="$CENTRAL_REGISTRY_URL/packages/ballerina/tool_scan"
 
@@ -288,15 +289,15 @@ fetch_latest_ballerina_version() {
 # The SonarQube platform plugin, published to GitHub Packages, which needs a token with
 # read:packages. The 0.x versions were built for scan tool 0.x and are left to the v0 line of the
 # action.
-MIN_SONAR_PLUGIN_VERSION="1.0.0-alpha.1"
+MIN_SONAR_PLUGIN_VERSION="1.0.0-beta.1"
 SONAR_PLUGIN_URL="https://maven.pkg.github.com/ballerina-platform/sonar-ballerina/io/ballerina/sonar/sonar-platform-plugin/{version}/sonar-platform-plugin-{version}.jar"
 
 # The plugin version used when none is given.
-DEFAULT_SONAR_PLUGIN_VERSION="1.0.0-alpha.1"
+DEFAULT_SONAR_PLUGIN_VERSION="1.0.0-beta.1"
 
 # Known plugin versions, newest first, and the SHA-256 a download must match.
 SONAR_PLUGINS="\
-1.0.0-alpha.1 6f9bb0041379f0a70bf82576383abac424d947b3810ea0a1a2777bc2a5de7029
+1.0.0-beta.1 db57fbc16b38b7ed540f289d418d83b108aea58b21f563d6217ca4eb324d3a65
 "
 
 # Prints the error for platform plugin version $1, older than the action supports. $2 says where it
@@ -917,14 +918,6 @@ protect() {
   fi
   # Empty fields are written as "-", since read joins consecutive tabs.
   printf '%s\t%s\t%s\n' "$path" "${backup:--}" "${written:--}" >> "$JOURNAL/manifest.tsv"
-}
-
-# TODO(GA): remove once the action pins a SonarQube platform plugin with sonar-ballerina#42 fixed; the plugin writes these files into the package and never deletes them.
-# Makes restore_files delete the report files the platform plugin writes into package $1, and keep
-# those that were there before the scan.
-protect_plugin_handoff_files() {
-  protect "$1/sonar-handoff.sarif"
-  protect "$1/sonar-handoff-legacy.json"
 }
 
 # Reads one journal line into original, backup and written, with "-" read back as empty.
