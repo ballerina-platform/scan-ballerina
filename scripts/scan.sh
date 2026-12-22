@@ -218,15 +218,8 @@ while IFS= read -r unit; do
     fi
     main_exclusions="$(sonar_property sonar.exclusions "$read_file" "$user_params")"
     test_exclusions="$(sonar_property sonar.test.exclusions "$read_file" "$user_params")"
-    if [ -n "$patterns$main_exclusions$test_exclusions" ]; then
-      case "$(sonar_plugin_exclusions "$settings")" in
-        replaces)
-          log_warning "Package '$path': the SonarQube platform plugin $REPLACING_EXCLUSIONS_PLUGIN_VERSION replaces sonar.exclusions and sonar.test.exclusions with its own, so SonarQube still receives the findings in files that these or exclude-paths leave out. Use plugin $MIN_EXCLUSIONS_PLUGIN_VERSION or later."
-          ;;
-        unknown)
-          log_warning "Package '$path': the version of the SonarQube platform plugin given as a file or URL is not known. If it is older than $MIN_EXCLUSIONS_PLUGIN_VERSION, it replaces sonar.exclusions and sonar.test.exclusions with its own, so SonarQube still receives the findings in files that these or exclude-paths leave out."
-          ;;
-      esac
+    if [ -n "$patterns$main_exclusions$test_exclusions" ] && ! sonar_plugin_version_known "$settings"; then
+      log_warning "Package '$path': the version of the SonarQube platform plugin given as a file or URL is not known. If it is older than $MIN_SONAR_PLUGIN_VERSION, it replaces sonar.exclusions and sonar.test.exclusions with its own, so SonarQube still receives the findings in files that these or exclude-paths leave out."
     fi
     params="$(jq -c \
       --arg settings "$(to_native_path "$properties_file")" \

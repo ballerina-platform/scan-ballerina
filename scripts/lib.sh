@@ -281,11 +281,6 @@ old_sonar_plugin_message() {
     "$2" "$1" "$MIN_SONAR_PLUGIN_VERSION" "$MIN_SONAR_PLUGIN_VERSION" "$DEFAULT_SONAR_PLUGIN_VERSION" "$V0_ACTION" "$1"
 }
 
-# The first platform plugin that adds the user's sonar.exclusions and sonar.test.exclusions to its own,
-# and the only supported one before it, which replaces them.
-MIN_EXCLUSIONS_PLUGIN_VERSION="1.0.0"
-REPLACING_EXCLUSIONS_PLUGIN_VERSION="1.0.0-beta.1"
-
 # Prints property $1, such as sonar.exclusions, as SonarScanner reads it: from the SonarScanner JSON
 # params $3, or else from the properties file $2, trimmed. An empty value in the JSON params clears the
 # file's.
@@ -313,18 +308,10 @@ params_properties_file() {
   printf '%s' "$file"
 }
 
-# Prints what the plugin of $1, an item of sonarqube.json, does with the user's exclusions: replaces,
-# adds, or unknown for a plugin file or URL. The version latest resolved to is in the file's name.
-sonar_plugin_exclusions() {
-  local version
-  version="$(jq -r 'if .plugin.kind != "version" then ""
-    elif .plugin.value == "latest" then ."plugin-file" | sub(".*sonar-platform-plugin-"; "") | sub("\\.jar$"; "")
-    else .plugin.value end' <<< "$1" | tr -d '\r')"
-  case "$version" in
-    "") printf unknown ;;
-    "$REPLACING_EXCLUSIONS_PLUGIN_VERSION") printf replaces ;;
-    *) printf adds ;;
-  esac
+# Succeeds when the plugin of $1, an item of sonarqube.json, is a version the action checked, which
+# adds the user's exclusions to its own. A plugin file or URL is not checked.
+sonar_plugin_version_known() {
+  [ "$(jq -r '.plugin.kind' <<< "$1" | tr -d '\r')" = version ]
 }
 
 # Prints the SHA-256 of platform plugin version $1, failing when this release does not know it.

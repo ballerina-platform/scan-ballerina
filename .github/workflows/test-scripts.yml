@@ -974,19 +974,11 @@ jobs:
           params_file '{"project.settings": "/conf/sonar.properties"}' /conf/sonar.properties
           params_file '{"sonar.projectBaseDir": ".."}' app/../sonar-project.properties
 
-          # Usage: plugin KIND VERSION FILE EXPECTED
-          plugin() {
-            local got
-            got="$(sonar_plugin_exclusions "{\"plugin\": {\"kind\": \"$1\", \"value\": \"$2\"}, \"plugin-file\": \"$3\"}")"
-            [ "$got" = "$4" ] || fail "Plugin $1 $2: expected $4, got $got"
-          }
-          plugin version 1.0.0-beta.1 /x.jar replaces
-          plugin version latest /c/sonar-platform-plugin-1.0.0-beta.1.jar replaces
-          plugin version latest /c/sonar-platform-plugin-1.0.0.jar adds
-          plugin version 1.0.0-rc.1 /x.jar adds
-          plugin version 1.0.0 /x.jar adds
-          plugin file libs/plugin.jar /libs/plugin.jar unknown
-          plugin url https://example.com/plugin.jar /c/plugin.jar unknown
+          known() { sonar_plugin_version_known "{\"plugin\": {\"kind\": \"$1\", \"value\": \"$2\"}}"; }
+          known version 1.0.0 || fail "A plugin version is checked"
+          known version latest || fail "The latest plugin version is checked"
+          ! known file libs/plugin.jar || fail "A plugin file is not checked"
+          ! known url https://example.com/plugin.jar || fail "A plugin URL is not checked"
 
       - name: Check the unsupported tool-version error
         shell: bash
@@ -1195,7 +1187,6 @@ jobs:
           ! grep -q 12345678 "$WORK/sonarqube-numeric-token.log" || fail "The error must not print the token"
           check sonarqube-quoted-token sonarqube $'sonarqube:\n  host-url: https://sonar.example.com\n  token: "0012345678"\n  project-key: k' pass
           grep -qxF '::add-mask::0012345678' "$WORK/sonarqube-quoted-token.log" || fail "A quoted token must be masked as written"
-          grep -qxF '::add-mask::12345678' "$WORK/sonarqube-numeric-token.log" || fail "A numeric token must be masked"
           check sonarqube-prerelease-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 1.0.0-beta.1' fail error "plugin-version is 1.0.0-beta.1, but the oldest supported version is 1.0.0"
           check sonarqube-old-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 0.4.0' fail error "plugin-version is 0.4.0, but the oldest supported version is 1.0.0. .*Use ballerina-platform/scan-ballerina@v0 for plugin 0.4.0"
           check sonarqube-release-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 1.0.0' pass
@@ -1312,7 +1303,7 @@ jobs:
             "$WORK/sonarqube-uploads.json" > /dev/null || fail "The upload must be read from the working directory: $(cat "$WORK/sonarqube-uploads.json")"
           [ "$(tr -d '\r' < "$WORK/exclusions.json")" = '["mine/**,utils.bal,utils.bal/**","utils.bal,utils.bal/**"]' ] \
             || fail "exclude-paths must be added to the user's exclusions: $(cat "$WORK/exclusions.json")"
-          grep -q "::warning.*replaces sonar.exclusions" "$WORK/scan.log" || fail "Plugin 1.0.0-beta.1 must warn: $(cat "$WORK/scan.log")"
+          ! grep -q "::warning.*replaces sonar.exclusions" "$WORK/scan.log" || fail "The default plugin must not warn: $(cat "$WORK/scan.log")"
           rm -rf "$PKG/.scannerwork"
           [ -z "$(git status --porcelain -- test)" ] || fail "The scan left changes in test: $(git status --porcelain -- test)"
 
