@@ -19,6 +19,7 @@
       "results": [
         {
           "ruleId": "ballerina:2", "ruleIndex": 0, "level": "warning", "message": {"text": "Rule two"},
+          "properties": {"hint": "Fix rule two."},
           "locations": [{"physicalLocation": {"artifactLocation": {"uri": "a/x#1.bal", "index": 0}, "region": {"startLine": 7}}}]
         },
         {

@@ -31,8 +31,9 @@ jobs:
 
   # test/sarif holds three bal scan reports: of a package whose path has a space and of a
   # workspace, with run.artifacts, artifact indexes, a test file among the artifacts, a '#' in a
-  # file name and a backslash in a URI, and of a package whose results name their rule by rule.id,
-  # rule.index or ruleIndex only, or not at all. The merged file must match test/sarif/expected.sarif.
+  # file name, a backslash in a URI and a result with a hint, and of a package whose results name
+  # their rule by rule.id, rule.index or ruleIndex only, or not at all. The merged file must match
+  # test/sarif/expected.sarif.
   sarif-golden:
     name: SARIF merging
     runs-on: ubuntu-latest
@@ -70,6 +71,39 @@ jobs:
           SCAN_WORK_DIR="$WORK" EXCLUDE_PATHS=pkg/gen CATEGORY=index GITHUB_OUTPUT=/dev/null bash scripts/merge-sarif.sh
           FILES="$(jq -c '[.[].file]' "$WORK/findings.json")"
           [ "$FILES" = '["pkg/main.bal"]' ] || fail "Expected the finding in pkg/main.bal only, got $FILES"
+
+      # bal scan writes a result's hint in properties.hint, which code scanning does not show. The
+      # message must be followed by the hint, in the SARIF file and in the findings.
+      - name: Append a result's hint to its message
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          WORK="$RUNNER_TEMP/sarif-hint"
+          mkdir -p "$WORK/reports"
+          echo '[{"path": "pkg", "kind": "package", "members": []}]' > "$WORK/units.json"
+          jq -n '{version: "2.1.0", runs: [{
+            tool: {driver: {name: "Ballerina Scan Tool", rules: [{id: "ballerina:1", defaultConfiguration: {level: "note"}}]}},
+            results: [
+              {message: {text: "Parameter `x` is never used."}, properties: {hint: "Remove the unused parameter `x`, or use it."}},
+              {message: {text: "Rule one"}, properties: {hint: "Fix it."}},
+              {message: {text: "Done!  "}, properties: {hint: "  Fix it.\n"}},
+              {message: {text: ""}, properties: {hint: "Fix it."}},
+              {properties: {hint: "Fix it."}},
+              {message: {text: "No hint."}},
+              {message: {text: "Blank hint."}, properties: {hint: " "}},
+              {message: {text: "Hint that is not text."}, properties: {hint: 1}}
+            ] | to_entries | map(.value + {ruleId: "ballerina:1",
+              locations: [{physicalLocation: {artifactLocation: {uri: "main.bal"}, region: {startLine: (.key + 1)}}}]})}]}' \
+            > "$WORK/reports/0.sarif"
+          SCAN_WORK_DIR="$WORK" EXCLUDE_PATHS= CATEGORY=hint GITHUB_OUTPUT=/dev/null bash scripts/merge-sarif.sh
+          EXPECTED='["Parameter `x` is never used. Remove the unused parameter `x`, or use it.","Rule one. Fix it.","Done! Fix it.","Fix it.","Fix it.","No hint.","Blank hint.","Hint that is not text."]'
+          SARIF_MESSAGES="$(jq -c '[.runs[0].results[].message.text]' "$WORK/hint.sarif")"
+          [ "$SARIF_MESSAGES" = "$EXPECTED" ] || fail "Unexpected SARIF messages: $SARIF_MESSAGES"
+          FINDING_MESSAGES="$(jq -c '[.[].message]' "$WORK/findings.json")"
+          [ "$FINDING_MESSAGES" = "$EXPECTED" ] || fail "Unexpected finding messages: $FINDING_MESSAGES"
+          HINT="$(jq -r '.runs[0].results[1].properties.hint' "$WORK/hint.sarif")"
+          [ "$HINT" = "Fix it." ] || fail "properties.hint must be kept, got: $HINT"
 
       # GitHub shows a rule's CWE and tags in the alert's sidebar, so the help written for a rule
       # without help of its own leaves them out and keeps only the OWASP Top 10 line among the tags.

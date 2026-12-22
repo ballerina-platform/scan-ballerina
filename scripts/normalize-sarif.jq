@@ -6,11 +6,13 @@
 #
 # Gives each location that has only an artifactLocation.index the URI of its artifact, makes each
 # artifactLocation.uri, in the results and in run.artifacts, relative to the repository root, then
-# drops the findings in excluded files. bal scan writes each URI as a plain path with
-# forward slashes, relative to the package, or to the workspace root for a workspace. The paths
-# stay plain here, so that they can be matched against exclude-paths, and merge-sarif.sh
-# percent-encodes them at the end. bal scan leaves the test sources out itself, with
-# --exclude-tests.
+# drops the findings in excluded files. bal scan writes each URI as a plain path with forward
+# slashes, relative to the package, or to the workspace root for a workspace. The paths stay plain
+# here, so that they can be matched against exclude-paths, and merge-sarif.sh percent-encodes them
+# at the end. bal scan leaves the test sources out itself, with --exclude-tests.
+#
+# bal scan writes a result's hint, how to fix it, in properties.hint. Code scanning shows only the
+# message, so the hint is appended to the message, which the findings and annotations also use.
 
 include "common";
 
@@ -18,6 +20,15 @@ def absolute: test("^(/|[A-Za-z][A-Za-z0-9+.-]*:)");
 
 def repo_uri:
   if absolute then . else gsub("\\\\"; "/") | sub("^\\./"; "") as $uri | join_path($prefix; $uri) end;
+
+def with_hint:
+  (.properties.hint // "" | if type == "string" then gsub("^\\s+|\\s+$"; "") else "" end) as $hint
+  | if $hint == "" then .
+    else (.message.text // "" | gsub("\\s+$"; "")) as $text
+      | .message.text = if $text == "" then $hint
+          elif $text | test("[.!?]$") then "\($text) \($hint)"
+          else "\($text). \($hint)" end
+    end;
 
 def uris: [.locations[]?.physicalLocation.artifactLocation.uri | select(type == "string")];
 
@@ -38,6 +49,7 @@ def fill_uri($artifacts):
   | .results |= map(
     (if .locations then .locations |= map(map_uri(repo_uri)) else . end)
     | (if .relatedLocations then .relatedLocations |= map(map_uri(repo_uri)) else . end)
+    | with_hint
     | select(uris | any(excluded($excludes)) | not)
   )
 )
