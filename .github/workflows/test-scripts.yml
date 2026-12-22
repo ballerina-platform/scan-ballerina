@@ -974,6 +974,11 @@ jobs:
           [ "$(sonar_property sonar.exclusions "$WORK/sonar.properties" '{}')" = 'a/**,b/**' ] || fail "A continued property must be read whole"
           [ "$(read_property "$WORK/sonar.properties" sonar.projectName)" = after ] || fail "The property after a continued one must be read"
           [ "$(sonar_property sonar.exclusions "$WORK/sonar.properties" '{"sonar.exclusions": "c/**"}')" = 'c/**' ] || fail "The JSON params must win"
+          [ -z "$(sonar_property sonar.exclusions "$WORK/sonar.properties" '{"sonar.exclusions": ""}')" ] || fail "Empty JSON params must clear the file's value"
+          for line in 'k v=1' 'k=v=1' 'k : v=1' $'  k\tv=1'; do
+            printf '%s\n' "$line" > "$WORK/separator.properties"
+            [ "$(read_property "$WORK/separator.properties" k)" = v=1 ] || fail "'$line' must be read as v=1"
+          done
           [ -z "$(sonar_property sonar.test.exclusions "" '{}')" ] || fail "An unset property must be empty"
 
           replaces() { sonar_plugin_replaces_exclusions "{\"plugin\": {\"kind\": \"$1\", \"value\": \"$2\"}, \"plugin-file\": \"$3\"}"; }
@@ -1278,6 +1283,20 @@ jobs:
             EXCLUDE_PATHS="$PKG/utils.bal" SONAR_SCANNER_JSON_PARAMS='{"sonar.exclusions": "mine/**"}' \
             PLATFORM_CONFIG=$'sonarqube:\n  host-url: https://sonar.example\n  token: secret' CATEGORY=scanner-work \
             bash scripts/scan.sh > "$WORK/scan.log" || fail "scan.sh failed: $(cat "$WORK/scan.log")"
+          # Usage: scan_from BASE-DIR; prints the exclusions with that sonar.projectBaseDir.
+          scan_from() {
+            PATH="$WORK/bin:$PATH" SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null SONARQUBE=true SCAN_TOOL_VERSION=1.1.0 \
+              EXCLUDE_PATHS="$PKG/utils.bal" SONAR_SCANNER_JSON_PARAMS="{\"sonar.projectBaseDir\": \"$1\"}" \
+              PLATFORM_CONFIG=$'sonarqube:\n  host-url: https://sonar.example\n  token: secret' CATEGORY=scanner-work \
+              bash scripts/scan.sh > "$WORK/base-dir.log" || fail "scan.sh failed: $(cat "$WORK/base-dir.log")"
+            tr -d '\r' < "$WORK/exclusions.json"
+          }
+          cp "$WORK/exclusions.json" "$WORK/package-exclusions.json"
+          [ "$(scan_from ..)" = '["sonarqube-failure/utils.bal,sonarqube-failure/utils.bal/**","sonarqube-failure/utils.bal,sonarqube-failure/utils.bal/**"]' ] \
+            || fail "The exclusions must be relative to sonar.projectBaseDir: $(cat "$WORK/exclusions.json")"
+          [ "$(scan_from missing)" = '[null,null]' ] || fail "An unknown base directory must pass no exclusions: $(cat "$WORK/exclusions.json")"
+          grep -q "::warning.*sets sonar.projectBaseDir" "$WORK/base-dir.log" || fail "An unknown base directory must warn: $(cat "$WORK/base-dir.log")"
+          mv "$WORK/package-exclusions.json" "$WORK/exclusions.json"
           [ "$(cat "$PKG/.scannerwork/kept")" = mine ] || fail "The user's file in .scannerwork must be kept"
           [ "$(ls -A "$PKG/.scannerwork")" = kept ] || fail "SonarScanner must not write to .scannerwork: $(ls -A "$PKG/.scannerwork")"
           jq -e '. == [{package: "test/restore/sonarqube-failure", "project-key": "kept", "dashboard-url": "https://sonar.example/dashboard", "task-id": "task-1"}]' \

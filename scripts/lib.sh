@@ -312,12 +312,13 @@ old_sonar_plugin_message() {
 MIN_EXCLUSIONS_PLUGIN_VERSION="1.0.0"
 
 # Prints property $1, such as sonar.exclusions, as SonarScanner reads it: from the SonarScanner JSON
-# params $3, or else from the properties file $2.
+# params $3, or else from the properties file $2. An empty value in the JSON params clears the file's.
 sonar_property() {
-  local value
-  value="$(jq -r --arg key "$1" 'objects | .[$key] // "" | tostring' <<< "${3:-}" 2> /dev/null | tr -d '\r' || true)"
-  [ -n "$value" ] || value="$(read_property "$2" "$1")"
-  printf '%s' "$value"
+  if jq -e --arg key "$1" 'objects | .[$key] != null' <<< "${3:-}" > /dev/null 2>&1; then
+    jq -j --arg key "$1" '.[$key] | tostring' <<< "$3"
+  else
+    read_property "$2" "$1"
+  fi
 }
 
 # Succeeds when the plugin of $1, an item of sonarqube.json, is known to replace the user's exclusions.
@@ -793,14 +794,14 @@ scan_toml_platforms() {
   printf '%s' "$json"
 }
 
-# Reads a key from a Java properties file. Handles '=' and ':' separators and surrounding spaces.
+# Reads a key from a Java properties file. Handles '=', ':' and whitespace separators.
 read_property() {
   local file="$1" key="$2"
   [ -f "$file" ] || return 0
   awk -v key="$key" '
     function parse(line) {
       sub(/^[ \t]+/, "", line)
-      if (match(line, /[ \t]*[=:][ \t]*/)) {
+      if (match(line, /[ \t]*[=:][ \t]*|[ \t]+/)) {
         k = substr(line, 1, RSTART - 1)
         v = substr(line, RSTART + RLENGTH)
         if (k == key) { value = v }

@@ -204,8 +204,20 @@ while IFS= read -r unit; do
     user_params="$(jq -c 'objects' <<< "${SONAR_SCANNER_JSON_PARAMS:-}" 2> /dev/null || true)"
     [ -n "$user_params" ] || user_params='{}'
     # exclude-paths reaches SonarQube as exclusions, added to the user's, which the JSON params would hide.
-    patterns="$(jq -r -L "$SCRIPT_DIR" --argjson excludes "$EXCLUDES" --arg dir "$path" -n \
-      'include "common"; $excludes | sonar_patterns($dir) | join(",")' | tr -d '\r')"
+    # SonarScanner matches them against paths relative to sonar.projectBaseDir, by default the package.
+    base_dir="$path"
+    base_prop="$(to_unix_path "$(sonar_property sonar.projectBaseDir "$properties_file" "$user_params")")"
+    if [ -n "$base_prop" ]; then
+      is_absolute_path "$base_prop" || base_prop="$path/$base_prop"
+      base_dir="$(repo_relative_dir "$base_prop" 2> /dev/null || true)"
+    fi
+    patterns=""
+    if [ -n "$base_dir" ]; then
+      patterns="$(jq -r -L "$SCRIPT_DIR" --argjson excludes "$EXCLUDES" --arg dir "$base_dir" -n \
+        'include "common"; $excludes | sonar_patterns($dir) | join(",")' | tr -d '\r')"
+    elif [ "$EXCLUDES" != '[]' ]; then
+      log_warning "Package '$path' sets sonar.projectBaseDir to '$base_prop', which is not a directory in the repository, so exclude-paths does not apply to SonarQube. Set sonar.exclusions instead."
+    fi
     main_exclusions="$(sonar_property sonar.exclusions "$properties_file" "$user_params")"
     test_exclusions="$(sonar_property sonar.test.exclusions "$properties_file" "$user_params")"
     if [ -n "$patterns$main_exclusions$test_exclusions" ] && sonar_plugin_replaces_exclusions "$settings"; then
