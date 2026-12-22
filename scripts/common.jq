@@ -14,6 +14,28 @@ def glob_regex:
 def excluded($globs):
   . as $path | any($globs[]; . as $glob | $path | test($glob | glob_regex));
 
+# What is left of a tokenized glob once its start has matched the text $s, for every way it can.
+def glob_rest($tokens; $s):
+  if $s == "" then $tokens | join("")
+  elif ($tokens | length) == 0 then (if $s[0:1] == "/" then "\u0002" else empty end)
+  else $tokens[0] as $t | $tokens[1:] as $rest
+    | if $t == "\u0001" then glob_rest($rest; $s), glob_rest(["\u0002", "/"] + $rest; $s)
+      elif $t == "\u0002" then glob_rest($rest; $s), glob_rest($tokens; $s[1:])
+      elif $t == "*" then glob_rest($rest; $s), (if $s[0:1] != "/" then glob_rest($tokens; $s[1:]) else empty end)
+      elif $t == $s[0:1] or ($t == "?" and $s[0:1] != "/") then glob_rest($rest; $s[1:])
+      else empty end
+  end;
+
+# Converts exclude-paths globs into SonarQube exclusion patterns relative to the package or workspace
+# directory $dir, leaving out those that match nothing in it. Like glob_regex, a pattern also covers
+# everything below what it matches.
+def sonar_patterns($dir):
+  [.[] | sub("^\\./"; "") | sub("/+$"; "") | gsub("\\*\\*/"; "\u0001") | gsub("\\*\\*"; "\u0002") | split("")
+    | glob_rest(.; if $dir == "." then "" else $dir + "/" end)
+    | gsub("\u0001"; "**/") | gsub("\u0002"; "**")] | unique
+  | . - [.[] | select(startswith("**/")) | .[3:]]
+  | map(., (if endswith("**") then empty else . + "/**" end));
+
 # Joins a directory relative to the repository root, where "." is the root, with a relative path.
 def join_path($dir; $path):
   if $dir == "." or $dir == "" then $path else "\($dir)/\($path)" end;

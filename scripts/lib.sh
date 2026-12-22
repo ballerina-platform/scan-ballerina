@@ -307,11 +307,50 @@ old_sonar_plugin_message() {
     "$2" "$1" "$MIN_SONAR_PLUGIN_VERSION" "$MIN_SONAR_PLUGIN_VERSION" "$DEFAULT_SONAR_PLUGIN_VERSION" "$V0_ACTION" "$1"
 }
 
-# True when SonarQube properties file $1 or the SonarScanner JSON params $2 set sonar.exclusions,
-# which the platform plugin replaces with its own on the SonarScanner command line.
-sonar_exclusions_set() {
-  [ -n "$(read_property "$1" sonar.exclusions)" ] \
-    || jq -e 'objects | has("sonar.exclusions")' <<< "${2:-}" > /dev/null 2>&1
+# The first platform plugin that adds the user's sonar.exclusions and sonar.test.exclusions to its own,
+# and the only supported one before it, which replaces them.
+MIN_EXCLUSIONS_PLUGIN_VERSION="1.0.0"
+REPLACING_EXCLUSIONS_PLUGIN_VERSION="1.0.0-beta.1"
+
+# Prints property $1, such as sonar.exclusions, as SonarScanner reads it: from the SonarScanner JSON
+# params $3, or else from the properties file $2, trimmed. An empty value in the JSON params clears the
+# file's.
+sonar_property() {
+  if jq -e --arg key "$1" 'objects | .[$key] != null' <<< "${3:-}" > /dev/null 2>&1; then
+    jq -j --arg key "$1" '.[$key] | tostring | gsub("^\\s+|\\s+$"; "")' <<< "$3"
+  else
+    read_property "$2" "$1"
+  fi
+}
+
+# Prints the properties file SonarScanner reads for package $1 when the action resolves none, given the
+# JSON params $2: their project.settings, or else sonar-project.properties in their
+# sonar.projectBaseDir. Relative paths are resolved against the package, where SonarScanner runs.
+params_properties_file() {
+  local file
+  file="$(jq -j '."project.settings" // "" | tostring' <<< "$2")"
+  if [ -z "$file" ]; then
+    file="$(sonar_property sonar.projectBaseDir "" "$2")"
+    [ -n "$file" ] || return 0
+    file="$file/sonar-project.properties"
+  fi
+  file="$(to_unix_path "$file")"
+  is_absolute_path "$file" || file="$1/$file"
+  printf '%s' "$file"
+}
+
+# Prints what the plugin of $1, an item of sonarqube.json, does with the user's exclusions: replaces,
+# adds, or unknown for a plugin file or URL. The version latest resolved to is in the file's name.
+sonar_plugin_exclusions() {
+  local version
+  version="$(jq -r 'if .plugin.kind != "version" then ""
+    elif .plugin.value == "latest" then ."plugin-file" | sub(".*sonar-platform-plugin-"; "") | sub("\\.jar$"; "")
+    else .plugin.value end' <<< "$1" | tr -d '\r')"
+  case "$version" in
+    "") printf unknown ;;
+    "$REPLACING_EXCLUSIONS_PLUGIN_VERSION") printf replaces ;;
+    *) printf adds ;;
+  esac
 }
 
 # Prints the SHA-256 of platform plugin version $1, failing when this release does not know it.
@@ -775,23 +814,67 @@ scan_toml_platforms() {
   printf '%s' "$json"
 }
 
-# Reads a key from a Java properties file. Handles '=' and ':' separators and surrounding spaces.
+# Reads a key from a Java properties file. Handles '=', ':' and whitespace separators, keys without
+# a value, continued lines and escapes, and trims the value as SonarScanner does. The C locale makes
+# awk write the UTF-8 bytes of a \uXXXX escape.
 read_property() {
   local file="$1" key="$2"
   [ -f "$file" ] || return 0
-  awk -v key="$key" '
+  LC_ALL=C awk -v key="$key" '
+    function utf8(code) {
+      if (code < 128) return sprintf("%c", code)
+      if (code < 2048) return sprintf("%c%c", 192 + int(code / 64), 128 + code % 64)
+      if (code < 65536) return sprintf("%c%c%c", 224 + int(code / 4096), 128 + int(code / 64) % 64, 128 + code % 64)
+      return sprintf("%c%c%c%c", 240 + int(code / 262144), 128 + int(code / 4096) % 64, 128 + int(code / 64) % 64, 128 + code % 64)
+    }
+    function hex4(text,   code, i) {
+      code = 0
+      for (i = 1; i <= 4; i++) code = code * 16 + index("0123456789abcdef", tolower(substr(text, i, 1))) - 1
+      return code
+    }
+    function unescape(text,   out, at, char, code) {
+      while ((at = index(text, "\\")) > 0) {
+        out = out substr(text, 1, at - 1)
+        char = substr(text, at + 1, 1)
+        text = substr(text, at + 2)
+        if (char == "u" && text ~ /^[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]/) {
+          code = hex4(text)
+          # A character beyond U+FFFF is written as a surrogate pair.
+          if (text ~ /^[Dd][89ABab][0-9A-Fa-f][0-9A-Fa-f]\\u[Dd][C-Fc-f][0-9A-Fa-f][0-9A-Fa-f]/) {
+            code = 65536 + (code - 55296) * 1024 + hex4(substr(text, 7)) - 56320
+            text = substr(text, 7)
+          }
+          char = utf8(code)
+          text = substr(text, 5)
+        } else if (char == "t") char = "\t"
+        else if (char == "n") char = "\n"
+        else if (char == "r") char = "\r"
+        else if (char == "f") char = "\f"
+        out = out char
+      }
+      return out text
+    }
+    function parse(line) {
+      sub(/^[ \t\f]+/, "", line)
+      # The key ends at the first separator that is not escaped.
+      match(line, /^([^\\ \t\f=:]|\\.)*/)
+      if (unescape(substr(line, 1, RLENGTH)) != key) return
+      value = substr(line, RLENGTH + 1)
+      sub(/^[ \t\f]*[=:]?[ \t\f]*/, "", value)
+      value = unescape(value)
+      gsub(/^[\001-\040]+|[\001-\040]+$/, "", value)
+    }
     { sub(/\r$/, "") }
-    /^[ \t]*[#!]/ { next }
+    !continued && /^[ \t]*[#!]/ { next }
     {
       line = $0
-      sub(/^[ \t]+/, "", line)
-      if (match(line, /[ \t]*[=:][ \t]*/)) {
-        k = substr(line, 1, RSTART - 1)
-        v = substr(line, RSTART + RLENGTH)
-        if (k == key) { value = v }
-      }
+      if (continued) { sub(/^[ \t]+/, "", line); line = held line }
+      # An odd number of backslashes at the end continues the line.
+      continued = match(line, /\\+$/) && RLENGTH % 2 == 1
+      if (continued) { held = substr(line, 1, length(line) - 1); next }
+      parse(line)
     }
-    END { if (value != "") print value }
+    END { if (continued) parse(held); if (value != "") print value }
   ' "$file"
 }
 

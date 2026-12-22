@@ -149,6 +149,8 @@ sonarqube_schema_errors() {
     def check_settings($where; $fields):
       check_fields($where; $fields),
       check_scalars($where; $fields - ["packages"]),
+      # YAML can change such a token, as 0012 to 12, so what is sent and masked would not be what was written.
+      (select((.token | type) == "number") | "\($where).token is read as a number. Put quotes around it."),
       (select(has("plugin-path") and has("plugin-version"))
         | "\($where) sets both plugin-path and plugin-version. Set one of them."),
       (select(str("host-url") != "" and (str("host-url") | test("^https://[^\\s/]+") | not))

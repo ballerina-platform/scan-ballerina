@@ -21,7 +21,7 @@
 #
 # Inputs (environment): SCAN_WORK_DIR, SONARQUBE, SCAN_BALLERINA_VERSION and SCAN_TOOL_VERSION
 # (the installed Ballerina and scan tool), PLATFORM_CONFIG, SCANNER_BIN,
-# INCLUDE_RULES, EXCLUDE_RULES, EXCLUDE_TESTS, SUPPRESSIONS, CATEGORY.
+# INCLUDE_RULES, EXCLUDE_RULES, EXCLUDE_PATHS, EXCLUDE_TESTS, SUPPRESSIONS, CATEGORY.
 # Writes: $SCAN_WORK_DIR/reports/<index>.sarif per unit, in the order of units.json,
 # $SCAN_WORK_DIR/sonarqube-uploads.json and $SCAN_WORK_DIR/sonarqube-failures.txt, one line per
 # package whose SonarQube pass failed, and $SCAN_WORK_DIR/scan-failures.txt, one line per unit
@@ -46,6 +46,7 @@ check_workspace_support "${SCAN_BALLERINA_VERSION:-}" "${SCAN_TOOL_VERSION:-}" "
 unset BALLERINA_STAGE_CENTRAL
 
 SCAN_ARGS=("--exclude-tests=$(bool_setting "${EXCLUDE_TESTS:-}")" --fail-on-severity=NONE)
+EXCLUDES="$(split_list "${EXCLUDE_PATHS:-}" | jq -R . | jq -sc .)"
 INCLUDE="$(split_list "${INCLUDE_RULES:-}" | paste -sd, -)"
 EXCLUDE="$(split_list "${EXCLUDE_RULES:-}" | paste -sd, -)"
 [ -n "$INCLUDE" ] && SCAN_ARGS+=("--include-rules=$INCLUDE")
@@ -202,16 +203,46 @@ while IFS= read -r unit; do
     # These override the properties file.
     user_params="$(jq -c 'objects' <<< "${SONAR_SCANNER_JSON_PARAMS:-}" 2> /dev/null || true)"
     [ -n "$user_params" ] || user_params='{}'
-    if sonar_exclusions_set "$properties_file" "$user_params"; then
-      log_warning "Package '$path' sets sonar.exclusions, but the SonarQube platform plugin sets its own on the SonarScanner command line, which replaces it. To keep findings in those files out of SonarQube, use sonar.issue.ignore.multicriteria instead."
+    read_file="${properties_file:-$(params_properties_file "$path" "$user_params")}"
+    # exclude-paths reaches SonarQube as exclusions, added to the user's, which the JSON params would hide.
+    # SonarScanner matches them against paths relative to sonar.projectBaseDir, by default the package.
+    # It resolves a relative one against the directory it runs in, the package, wherever it is set.
+    base_dir="$path"
+    base_prop="$(to_unix_path "$(sonar_property sonar.projectBaseDir "$read_file" "$user_params")")"
+    if [ -n "$base_prop" ]; then
+      is_absolute_path "$base_prop" || base_prop="$path/$base_prop"
+      base_dir="$(repo_relative_dir "$base_prop" 2> /dev/null || true)"
+    fi
+    patterns=""
+    if [ -n "$base_dir" ]; then
+      patterns="$(jq -r -L "$SCRIPT_DIR" --argjson excludes "$EXCLUDES" --arg dir "$base_dir" -n \
+        'include "common"; $excludes | sonar_patterns($dir) | join(",")' | tr -d '\r')"
+    elif [ "$EXCLUDES" != '[]' ]; then
+      log_warning "Package '$path' sets sonar.projectBaseDir to '$base_prop', which is not a directory in the repository, so exclude-paths does not apply to SonarQube. Set sonar.exclusions instead."
+    fi
+    main_exclusions="$(sonar_property sonar.exclusions "$read_file" "$user_params")"
+    test_exclusions="$(sonar_property sonar.test.exclusions "$read_file" "$user_params")"
+    if [ -n "$patterns$main_exclusions$test_exclusions" ]; then
+      case "$(sonar_plugin_exclusions "$settings")" in
+        replaces)
+          log_warning "Package '$path': the SonarQube platform plugin $REPLACING_EXCLUSIONS_PLUGIN_VERSION replaces sonar.exclusions and sonar.test.exclusions with its own, so SonarQube still receives the findings in files that these or exclude-paths leave out. Use plugin $MIN_EXCLUSIONS_PLUGIN_VERSION or later."
+          ;;
+        unknown)
+          log_warning "Package '$path': the version of the SonarQube platform plugin given as a file or URL is not known. If it is older than $MIN_EXCLUSIONS_PLUGIN_VERSION, it replaces sonar.exclusions and sonar.test.exclusions with its own, so SonarQube still receives the findings in files that these or exclude-paths leave out."
+          ;;
+      esac
     fi
     params="$(jq -c \
       --arg settings "$(to_native_path "$properties_file")" \
       --arg work "$(to_native_path "$scanner_work")" \
       --argjson user "$user_params" \
+      --arg patterns "$patterns" --arg main "$main_exclusions" --arg test "$test_exclusions" \
       '$user + {"sonar.projectKey": ."project-key", "sonar.working.directory": $work}
         + (if ."project-name" != "" then {"sonar.projectName": ."project-name"} else {} end)
-        + (if $settings != "" then {"project.settings": $settings} else {} end)' <<< "$settings")"
+        + (if $settings != "" then {"project.settings": $settings} else {} end)
+        + (if $patterns != "" then {
+            "sonar.exclusions": ([$main, $patterns] | map(select(. != "")) | join(",")),
+            "sonar.test.exclusions": ([$test, $patterns] | map(select(. != "")) | join(","))} else {} end)' <<< "$settings")"
     # The members of a workspace, whose platforms the workspace scan ignores.
     while IFS= read -r info; do
       use_downloaded_scan_toml "$info"
@@ -231,7 +262,7 @@ while IFS= read -r unit; do
     # report-task.txt, with the ID of the server's background task, only once the server has
     # accepted the analysis, so that file decides.
     task_id="$(read_property "$task_file" ceTaskId)"
-    dashboard="$(read_property "$task_file" dashboardUrl | sed 's/\\:/:/g')"
+    dashboard="$(read_property "$task_file" dashboardUrl)"
     restore_files
     if [ "$status" -ne 0 ]; then
       errors="$(scan_errors "$log")"

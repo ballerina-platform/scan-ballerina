@@ -729,7 +729,7 @@ jobs:
           done
           # A pre-release is lower than its release, and not lower than itself.
           version_ge 1.0.0-beta.1 "$MIN_SONAR_PLUGIN_VERSION" || fail "1.0.0-beta.1 must be supported"
-          for v in 1.0.0-beta.2 1.0.0-rc.1 1.0.0 1.1.0; do
+          for v in 1.0.0 1.0.0-rc.1 1.0.0 1.1.0; do
             version_ge "$v" "$MIN_SONAR_PLUGIN_VERSION" || fail "Plugin $v must be supported"
           done
           for v in 0.4.0 0.99.0 1.0.0-alpha.1 1.0.0-beta.0; do
@@ -946,21 +946,85 @@ jobs:
               || fail "bal scan $v: the messages and kinds must be kept: $(merge "$v")"
           done
 
-      # The platform plugin passes its own sonar.exclusions to SonarScanner, which replaces the user's.
-      - name: Detect a sonar.exclusions the plugin replaces
+      # exclude-paths reaches SonarScanner as exclusions relative to the package, with the user's.
+      - name: Convert exclude-paths to SonarQube exclusions
         shell: bash
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
           source scripts/lib.sh
+          # Usage: check DIR GLOBS EXPECTED, with GLOBS as a JSON list
+          check() {
+            local got
+            got="$(jq -nr -L scripts --arg dir "$1" --argjson globs "$2" 'include "common"; $globs | sonar_patterns($dir) | join(",")' | tr -d '\r')"
+            [ "$got" = "$3" ] || fail "$2 in $1: expected '$3', got '$got'"
+          }
+          check app '["app/utils.bal"]' 'utils.bal,utils.bal/**'
+          check . '["./gen/"]' 'gen,gen/**'
+          check app '["**/gen/**"]' '**/gen/**'
+          check a/b '["a/*/x?.bal"]' 'x?.bal,x?.bal/**'
+          check pkg1 '["pkg*/utils.bal"]' 'utils.bal,utils.bal/**'
+          check app '["other/utils.bal", "application/x.bal", "*.bal"]' ''
+          check ws '["ws/billing"]' 'billing,billing/**'
+          check a/b '["a/**"]' '**'
+
           WORK="$RUNNER_TEMP/sonar-exclusions"
           mkdir -p "$WORK"
-          printf '%s\n' 'sonar.projectKey=key' 'sonar.exclusions=generated/**' > "$WORK/excluding.properties"
-          printf '%s\n' 'sonar.projectKey=key' > "$WORK/plain.properties"
-          sonar_exclusions_set "$WORK/excluding.properties" '{}' || fail "The properties file's sonar.exclusions must be detected"
-          sonar_exclusions_set "$WORK/plain.properties" '{"sonar.exclusions": "a/**"}' || fail "sonar.exclusions in the JSON params must be detected"
-          sonar_exclusions_set "" '{"sonar.exclusions": "a/**"}' || fail "sonar.exclusions in the JSON params must be detected without a properties file"
-          ! sonar_exclusions_set "$WORK/plain.properties" '{"sonar.projectKey": "k"}' || fail "Nothing is detected when sonar.exclusions is not set"
+          printf '%s\n' 'sonar.projectKey=key' 'sonar.exclusions=a/**,\' '  b/**' 'sonar.projectName=after' > "$WORK/sonar.properties"
+          [ "$(sonar_property sonar.exclusions "$WORK/sonar.properties" '{}')" = 'a/**,b/**' ] || fail "A continued property must be read whole"
+          [ "$(read_property "$WORK/sonar.properties" sonar.projectName)" = after ] || fail "The property after a continued one must be read"
+          [ "$(sonar_property sonar.exclusions "$WORK/sonar.properties" '{"sonar.exclusions": "c/**"}')" = 'c/**' ] || fail "The JSON params must win"
+          [ -z "$(sonar_property sonar.exclusions "$WORK/sonar.properties" '{"sonar.exclusions": ""}')" ] || fail "Empty JSON params must clear the file's value"
+          for line in 'k v=1' 'k=v=1' 'k : v=1' $'  k\tv=1'; do
+            printf '%s\n' "$line" > "$WORK/separator.properties"
+            [ "$(read_property "$WORK/separator.properties" k)" = v=1 ] || fail "'$line' must be read as v=1"
+          done
+          [ -z "$(sonar_property sonar.test.exclusions "" '{}')" ] || fail "An unset property must be empty"
+
+          printf '%s\n' 'sonar.exclusions=src\\gen\\**,a\:b/**,caf\u00e9/**' > "$WORK/escaped.properties"
+          [ "$(read_property "$WORK/escaped.properties" sonar.exclusions)" = 'src\gen\**,a:b/**,café/**' ] \
+            || fail "Escapes must be read as Java does: $(read_property "$WORK/escaped.properties" sonar.exclusions)"
+          # Usage: reads EXPECTED LINE...; checks sonar.exclusions in a properties file of these lines.
+          reads() {
+            local expected="$1" got
+            shift
+            printf '%s\n' "$@" > "$WORK/java.properties"
+            got="$(read_property "$WORK/java.properties" sonar.exclusions)"
+            [ "$got" = "$expected" ] || fail "$*: expected '$expected', got '$got'"
+          }
+          reads $'gen/\xf0\x9f\x98\x80/**' 'sonar.exclusions=gen/\uD83D\uDE00/**'
+          reads '' 'sonar.exclusions=gen/**' 'sonar.exclusions'
+          reads 'gen/**' 'sonar\.exclusions=gen/**'
+          reads 'gen/**' 'sonar.exclusion\u0073 : gen/**'
+          reads '' 'sonar.exclusions\=x=gen/**' 'sonar.exclusions\ x=gen/**'
+          reads 'gen/**' 'sonar.exclusions=gen/**  '
+
+          [ "$(sonar_property sonar.projectBaseDir "" '{"sonar.projectBaseDir": " .. "}')" = .. ] || fail "JSON params must be trimmed"
+
+          # Usage: params_file PARAMS EXPECTED
+          params_file() {
+            local got
+            got="$(params_properties_file app "$1")"
+            [ "$got" = "$2" ] || fail "$1: expected '$2', got '$got'"
+          }
+          params_file '{}' ''
+          params_file '{"project.settings": "conf/sonar.properties", "sonar.projectBaseDir": ".."}' app/conf/sonar.properties
+          params_file '{"project.settings": "/conf/sonar.properties"}' /conf/sonar.properties
+          params_file '{"sonar.projectBaseDir": ".."}' app/../sonar-project.properties
+
+          # Usage: plugin KIND VERSION FILE EXPECTED
+          plugin() {
+            local got
+            got="$(sonar_plugin_exclusions "{\"plugin\": {\"kind\": \"$1\", \"value\": \"$2\"}, \"plugin-file\": \"$3\"}")"
+            [ "$got" = "$4" ] || fail "Plugin $1 $2: expected $4, got $got"
+          }
+          plugin version 1.0.0-beta.1 /x.jar replaces
+          plugin version latest /c/sonar-platform-plugin-1.0.0-beta.1.jar replaces
+          plugin version latest /c/sonar-platform-plugin-1.0.0.jar adds
+          plugin version 1.0.0-rc.1 /x.jar adds
+          plugin version 1.0.0 /x.jar adds
+          plugin file libs/plugin.jar /libs/plugin.jar unknown
+          plugin url https://example.com/plugin.jar /c/plugin.jar unknown
 
       - name: Check the unsupported tool-version error
         shell: bash
@@ -1164,6 +1228,11 @@ jobs:
           ACTOR='dependabot[bot]' check sonarqube-missing-restricted sonarqube '' pass warning "Skipping sonarqube"
           check sonarqube-unknown-field sonarqube $'sonarqube:\n  tokn: x' fail error 'platform-config.sonarqube has an unknown field "tokn"'
           check sonarqube-ok sonarqube "$SONAR_OK" pass
+          # YAML reads an unquoted token of digits only as a number, and can change it.
+          check sonarqube-numeric-token sonarqube $'sonarqube:\n  host-url: https://sonar.example.com\n  token: 0012345678\n  project-key: k' fail error 'platform-config.sonarqube.token is read as a number. Put quotes around it.'
+          ! grep -q 12345678 "$WORK/sonarqube-numeric-token.log" || fail "The error must not print the token"
+          check sonarqube-quoted-token sonarqube $'sonarqube:\n  host-url: https://sonar.example.com\n  token: "0012345678"\n  project-key: k' pass
+          grep -qxF '::add-mask::0012345678' "$WORK/sonarqube-quoted-token.log" || fail "A quoted token must be masked as written"
           check sonarqube-prerelease-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 1.0.0-beta.1' pass
           check sonarqube-old-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 0.4.0' fail error "plugin-version is 0.4.0, but the oldest supported version is 1.0.0-beta.1. .*Use ballerina-platform/scan-ballerina@v0 for plugin 0.4.0"
           check sonarqube-release-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 1.0.0' pass
@@ -1238,6 +1307,7 @@ jobs:
           dir="$(jq -r '."sonar.working.directory" // ".scannerwork"' <<< "$SONAR_SCANNER_JSON_PARAMS")"
           rm -rf "$dir"
           mkdir -p "$dir"
+          jq -c '[."sonar.exclusions", ."sonar.test.exclusions"]' <<< "$SONAR_SCANNER_JSON_PARAMS" > "$WORK/exclusions.json"
           printf 'ceTaskId=task-1\ndashboardUrl=https\\://sonar.example/dashboard\n' > "$dir/report-task.txt"
           touch "$dir/.sonar_lock"
           EOF
@@ -1249,13 +1319,40 @@ jobs:
             "host-url": "https://sonar.example", "project-key": "kept", "project-name": "", "sonar-user-home": $home}]' > "$WORK/sonarqube.json"
           mkdir -p "$PKG/.scannerwork"
           echo mine > "$PKG/.scannerwork/kept"
+          export WORK
           PATH="$WORK/bin:$PATH" SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null SONARQUBE=true SCAN_TOOL_VERSION=1.1.0 \
+            EXCLUDE_PATHS="$PKG/utils.bal" SONAR_SCANNER_JSON_PARAMS='{"sonar.exclusions": "mine/**"}' \
             PLATFORM_CONFIG=$'sonarqube:\n  host-url: https://sonar.example\n  token: secret' CATEGORY=scanner-work \
             bash scripts/scan.sh > "$WORK/scan.log" || fail "scan.sh failed: $(cat "$WORK/scan.log")"
+          # A properties file that only SONAR_SCANNER_JSON_PARAMS names keeps its exclusions too.
+          cp "$WORK/exclusions.json" "$WORK/package-exclusions.json"
+          printf '%s\n' 'sonar.exclusions=file/**' 'sonar.test.exclusions=file-test/**' > "$WORK/custom.properties"
+          PATH="$WORK/bin:$PATH" SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null SONARQUBE=true SCAN_TOOL_VERSION=1.1.0 \
+            EXCLUDE_PATHS="$PKG/utils.bal" SONAR_SCANNER_JSON_PARAMS="{\"project.settings\": \"$WORK/custom.properties\"}" \
+            PLATFORM_CONFIG=$'sonarqube:\n  host-url: https://sonar.example\n  token: secret' CATEGORY=scanner-work \
+            bash scripts/scan.sh > "$WORK/custom.log" || fail "scan.sh failed: $(cat "$WORK/custom.log")"
+          [ "$(tr -d '\r' < "$WORK/exclusions.json")" = '["file/**,utils.bal,utils.bal/**","file-test/**,utils.bal,utils.bal/**"]' ] \
+            || fail "The exclusions of project.settings must be kept: $(cat "$WORK/exclusions.json")"
+          # Usage: scan_from BASE-DIR; prints the exclusions with that sonar.projectBaseDir.
+          scan_from() {
+            PATH="$WORK/bin:$PATH" SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null SONARQUBE=true SCAN_TOOL_VERSION=1.1.0 \
+              EXCLUDE_PATHS="$PKG/utils.bal" SONAR_SCANNER_JSON_PARAMS="{\"sonar.projectBaseDir\": \"$1\"}" \
+              PLATFORM_CONFIG=$'sonarqube:\n  host-url: https://sonar.example\n  token: secret' CATEGORY=scanner-work \
+              bash scripts/scan.sh > "$WORK/base-dir.log" || fail "scan.sh failed: $(cat "$WORK/base-dir.log")"
+            tr -d '\r' < "$WORK/exclusions.json"
+          }
+          [ "$(scan_from ..)" = '["sonarqube-failure/utils.bal,sonarqube-failure/utils.bal/**","sonarqube-failure/utils.bal,sonarqube-failure/utils.bal/**"]' ] \
+            || fail "The exclusions must be relative to sonar.projectBaseDir: $(cat "$WORK/exclusions.json")"
+          [ "$(scan_from missing)" = '[null,null]' ] || fail "An unknown base directory must pass no exclusions: $(cat "$WORK/exclusions.json")"
+          grep -q "::warning.*sets sonar.projectBaseDir" "$WORK/base-dir.log" || fail "An unknown base directory must warn: $(cat "$WORK/base-dir.log")"
+          mv "$WORK/package-exclusions.json" "$WORK/exclusions.json"
           [ "$(cat "$PKG/.scannerwork/kept")" = mine ] || fail "The user's file in .scannerwork must be kept"
           [ "$(ls -A "$PKG/.scannerwork")" = kept ] || fail "SonarScanner must not write to .scannerwork: $(ls -A "$PKG/.scannerwork")"
           jq -e '. == [{package: "test/restore/sonarqube-failure", "project-key": "kept", "dashboard-url": "https://sonar.example/dashboard", "task-id": "task-1"}]' \
             "$WORK/sonarqube-uploads.json" > /dev/null || fail "The upload must be read from the working directory: $(cat "$WORK/sonarqube-uploads.json")"
+          [ "$(tr -d '\r' < "$WORK/exclusions.json")" = '["mine/**,utils.bal,utils.bal/**","utils.bal,utils.bal/**"]' ] \
+            || fail "exclude-paths must be added to the user's exclusions: $(cat "$WORK/exclusions.json")"
+          grep -q "::warning.*replaces sonar.exclusions" "$WORK/scan.log" || fail "Plugin 1.0.0-beta.1 must warn: $(cat "$WORK/scan.log")"
           rm -rf "$PKG/.scannerwork"
           [ -z "$(git status --porcelain -- test)" ] || fail "The scan left changes in test: $(git status --porcelain -- test)"
 
@@ -1418,8 +1515,8 @@ jobs:
           ! grep -q "SonarQube" <<< "$LOG" || fail "sarif: the warning must not mention SonarQube: $LOG"
 
           find_units sonarqube "$WS" "**/billing" true
-          grep -q "::warning.*Its findings are still uploaded to SonarQube" <<< "$LOG" \
-            || fail "sonarqube: the warning must say SonarQube still gets the member: $LOG"
+          grep -q "::warning.*Its files are left out of the SonarQube project too" <<< "$LOG" \
+            || fail "sonarqube: the warning must say which plugin leaves the member out of SonarQube: $LOG"
 
           find_units all-members "$WS" "$WS/*" true
           [ "$UNITS" = '[]' ] || fail "all-members: the workspace must not be scanned: $UNITS"
