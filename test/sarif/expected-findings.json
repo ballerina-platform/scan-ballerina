@@ -15,7 +15,7 @@
     "end-line": null,
     "file": "ws/a/x#1.bal",
     "line": 7,
-    "message": "Rule two",
+    "message": "Rule two. Fix rule two.",
     "rule": "ballerina:2",
     "severity": "medium"
   },

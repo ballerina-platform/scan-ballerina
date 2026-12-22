@@ -57,7 +57,10 @@
             }
           ],
           "message": {
-            "text": "Rule two"
+            "text": "Rule two. Fix rule two."
+          },
+          "properties": {
+            "hint": "Fix rule two."
           },
           "ruleId": "ballerina:2",
           "ruleIndex": 1
