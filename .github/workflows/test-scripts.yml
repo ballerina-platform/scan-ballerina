@@ -981,11 +981,23 @@ jobs:
           done
           [ -z "$(sonar_property sonar.test.exclusions "" '{}')" ] || fail "An unset property must be empty"
 
-          replaces() { sonar_plugin_replaces_exclusions "{\"plugin\": {\"kind\": \"$1\", \"value\": \"$2\"}, \"plugin-file\": \"$3\"}"; }
-          replaces version 1.0.0-beta.1 /x.jar || fail "1.0.0-beta.1 replaces the exclusions"
-          replaces version latest /c/sonar-platform-plugin-1.0.0-beta.1.jar || fail "latest that is 1.0.0-beta.1 replaces the exclusions"
-          ! replaces version 1.0.0 /x.jar || fail "1.0.0 keeps the exclusions"
-          ! replaces file libs/plugin.jar /libs/plugin.jar || fail "A plugin file is not known to replace the exclusions"
+          printf '%s\n' 'sonar.exclusions=src\\gen\\**,a\:b/**,caf\u00e9/**' > "$WORK/escaped.properties"
+          [ "$(read_property "$WORK/escaped.properties" sonar.exclusions)" = 'src\gen\**,a:b/**,café/**' ] \
+            || fail "Escapes must be read as Java does: $(read_property "$WORK/escaped.properties" sonar.exclusions)"
+
+          # Usage: plugin KIND VERSION FILE EXPECTED
+          plugin() {
+            local got
+            got="$(sonar_plugin_exclusions "{\"plugin\": {\"kind\": \"$1\", \"value\": \"$2\"}, \"plugin-file\": \"$3\"}")"
+            [ "$got" = "$4" ] || fail "Plugin $1 $2: expected $4, got $got"
+          }
+          plugin version 1.0.0-beta.1 /x.jar replaces
+          plugin version latest /c/sonar-platform-plugin-1.0.0-beta.1.jar replaces
+          plugin version latest /c/sonar-platform-plugin-1.0.0.jar adds
+          plugin version 1.0.0-rc.1 /x.jar adds
+          plugin version 1.0.0 /x.jar adds
+          plugin file libs/plugin.jar /libs/plugin.jar unknown
+          plugin url https://example.com/plugin.jar /c/plugin.jar unknown
 
       - name: Check the unsupported tool-version error
         shell: bash
@@ -1189,9 +1201,11 @@ jobs:
           ACTOR='dependabot[bot]' check sonarqube-missing-restricted sonarqube '' pass warning "Skipping sonarqube"
           check sonarqube-unknown-field sonarqube $'sonarqube:\n  tokn: x' fail error 'platform-config.sonarqube has an unknown field "tokn"'
           check sonarqube-ok sonarqube "$SONAR_OK" pass
-          # An unquoted token of digits only is a number in YAML.
-          check sonarqube-numeric-token sonarqube $'sonarqube:\n  host-url: https://sonar.example.com\n  token: 12345678\n  project-key: k' pass
-          grep -qxF '::add-mask::12345678' "$WORK/sonarqube-numeric-token.log" || fail "A numeric token must be masked"
+          # YAML reads an unquoted token of digits only as a number, and can change it.
+          check sonarqube-numeric-token sonarqube $'sonarqube:\n  host-url: https://sonar.example.com\n  token: 0012345678\n  project-key: k' fail error 'platform-config.sonarqube.token is read as a number. Put quotes around it.'
+          ! grep -q 12345678 "$WORK/sonarqube-numeric-token.log" || fail "The error must not print the token"
+          check sonarqube-quoted-token sonarqube $'sonarqube:\n  host-url: https://sonar.example.com\n  token: "0012345678"\n  project-key: k' pass
+          grep -qxF '::add-mask::0012345678' "$WORK/sonarqube-quoted-token.log" || fail "A quoted token must be masked as written"
           check sonarqube-prerelease-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 1.0.0-beta.1' pass
           check sonarqube-old-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 0.4.0' fail error "plugin-version is 0.4.0, but the oldest supported version is 1.0.0-beta.1. .*Use ballerina-platform/scan-ballerina@v0 for plugin 0.4.0"
           check sonarqube-release-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 1.0.0' pass

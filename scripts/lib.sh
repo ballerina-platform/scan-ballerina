@@ -307,9 +307,10 @@ old_sonar_plugin_message() {
     "$2" "$1" "$MIN_SONAR_PLUGIN_VERSION" "$MIN_SONAR_PLUGIN_VERSION" "$DEFAULT_SONAR_PLUGIN_VERSION" "$V0_ACTION" "$1"
 }
 
-# The first platform plugin that adds the user's sonar.exclusions and sonar.test.exclusions to its own.
-# Older ones replace them.
+# The first platform plugin that adds the user's sonar.exclusions and sonar.test.exclusions to its own,
+# and the only supported one before it, which replaces them.
 MIN_EXCLUSIONS_PLUGIN_VERSION="1.0.0"
+REPLACING_EXCLUSIONS_PLUGIN_VERSION="1.0.0-beta.1"
 
 # Prints property $1, such as sonar.exclusions, as SonarScanner reads it: from the SonarScanner JSON
 # params $3, or else from the properties file $2. An empty value in the JSON params clears the file's.
@@ -321,16 +322,18 @@ sonar_property() {
   fi
 }
 
-# Succeeds when the plugin of $1, an item of sonarqube.json, is known to replace the user's exclusions.
-# The version latest resolved to is in the name of the downloaded file. Other plugin files are not known.
-sonar_plugin_replaces_exclusions() {
+# Prints what the plugin of $1, an item of sonarqube.json, does with the user's exclusions: replaces,
+# adds, or unknown for a plugin file or URL. The version latest resolved to is in the file's name.
+sonar_plugin_exclusions() {
   local version
-  version="$(jq -r 'select(.plugin.kind == "version") | .plugin.value
-    | if . == "latest" then "" else . end' <<< "$1" | tr -d '\r')"
-  if [ -z "$version" ] && [ "$(jq -r '.plugin.kind' <<< "$1" | tr -d '\r')" = version ]; then
-    version="$(jq -r '."plugin-file" | sub(".*sonar-platform-plugin-"; "") | sub("\\.jar$"; "")' <<< "$1" | tr -d '\r')"
-  fi
-  [[ "$version" =~ ^[0-9] ]] && ! version_ge "$version" "$MIN_EXCLUSIONS_PLUGIN_VERSION"
+  version="$(jq -r 'if .plugin.kind != "version" then ""
+    elif .plugin.value == "latest" then ."plugin-file" | sub(".*sonar-platform-plugin-"; "") | sub("\\.jar$"; "")
+    else .plugin.value end' <<< "$1" | tr -d '\r')"
+  case "$version" in
+    "") printf unknown ;;
+    "$REPLACING_EXCLUSIONS_PLUGIN_VERSION") printf replaces ;;
+    *) printf adds ;;
+  esac
 }
 
 # Prints the SHA-256 of platform plugin version $1, failing when this release does not know it.
@@ -794,17 +797,41 @@ scan_toml_platforms() {
   printf '%s' "$json"
 }
 
-# Reads a key from a Java properties file. Handles '=', ':' and whitespace separators.
+# Reads a key from a Java properties file. Handles '=', ':' and whitespace separators,
+# continued lines and escapes. The C locale makes awk write the UTF-8 bytes of a \uXXXX escape.
 read_property() {
   local file="$1" key="$2"
   [ -f "$file" ] || return 0
-  awk -v key="$key" '
+  LC_ALL=C awk -v key="$key" '
+    function utf8(code) {
+      if (code < 128) return sprintf("%c", code)
+      if (code < 2048) return sprintf("%c%c", 192 + int(code / 64), 128 + code % 64)
+      return sprintf("%c%c%c", 224 + int(code / 4096), 128 + int(code / 64) % 64, 128 + code % 64)
+    }
+    function unescape(text,   out, at, char, code, i) {
+      while ((at = index(text, "\\")) > 0) {
+        out = out substr(text, 1, at - 1)
+        char = substr(text, at + 1, 1)
+        text = substr(text, at + 2)
+        if (char == "u" && text ~ /^[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]/) {
+          code = 0
+          for (i = 1; i <= 4; i++) code = code * 16 + index("0123456789abcdef", tolower(substr(text, i, 1))) - 1
+          char = utf8(code)
+          text = substr(text, 5)
+        } else if (char == "t") char = "\t"
+        else if (char == "n") char = "\n"
+        else if (char == "r") char = "\r"
+        else if (char == "f") char = "\f"
+        out = out char
+      }
+      return out text
+    }
     function parse(line) {
       sub(/^[ \t]+/, "", line)
       if (match(line, /[ \t]*[=:][ \t]*|[ \t]+/)) {
         k = substr(line, 1, RSTART - 1)
         v = substr(line, RSTART + RLENGTH)
-        if (k == key) { value = v }
+        if (k == key) { value = unescape(v) }
       }
     }
     { sub(/\r$/, "") }

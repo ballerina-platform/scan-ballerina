@@ -205,6 +205,7 @@ while IFS= read -r unit; do
     [ -n "$user_params" ] || user_params='{}'
     # exclude-paths reaches SonarQube as exclusions, added to the user's, which the JSON params would hide.
     # SonarScanner matches them against paths relative to sonar.projectBaseDir, by default the package.
+    # It resolves a relative one against the directory it runs in, the package, wherever it is set.
     base_dir="$path"
     base_prop="$(to_unix_path "$(sonar_property sonar.projectBaseDir "$properties_file" "$user_params")")"
     if [ -n "$base_prop" ]; then
@@ -220,8 +221,15 @@ while IFS= read -r unit; do
     fi
     main_exclusions="$(sonar_property sonar.exclusions "$properties_file" "$user_params")"
     test_exclusions="$(sonar_property sonar.test.exclusions "$properties_file" "$user_params")"
-    if [ -n "$patterns$main_exclusions$test_exclusions" ] && sonar_plugin_replaces_exclusions "$settings"; then
-      log_warning "Package '$path': the SonarQube platform plugin replaces sonar.exclusions and sonar.test.exclusions with its own before version $MIN_EXCLUSIONS_PLUGIN_VERSION, so SonarQube still receives the findings in files that these or exclude-paths leave out. Use plugin $MIN_EXCLUSIONS_PLUGIN_VERSION or later."
+    if [ -n "$patterns$main_exclusions$test_exclusions" ]; then
+      case "$(sonar_plugin_exclusions "$settings")" in
+        replaces)
+          log_warning "Package '$path': the SonarQube platform plugin $REPLACING_EXCLUSIONS_PLUGIN_VERSION replaces sonar.exclusions and sonar.test.exclusions with its own, so SonarQube still receives the findings in files that these or exclude-paths leave out. Use plugin $MIN_EXCLUSIONS_PLUGIN_VERSION or later."
+          ;;
+        unknown)
+          log_warning "Package '$path': the version of the SonarQube platform plugin given as a file or URL is not known. If it is older than $MIN_EXCLUSIONS_PLUGIN_VERSION, it replaces sonar.exclusions and sonar.test.exclusions with its own, so SonarQube still receives the findings in files that these or exclude-paths leave out."
+          ;;
+      esac
     fi
     params="$(jq -c \
       --arg settings "$(to_native_path "$properties_file")" \
@@ -253,7 +261,7 @@ while IFS= read -r unit; do
     # report-task.txt, with the ID of the server's background task, only once the server has
     # accepted the analysis, so that file decides.
     task_id="$(read_property "$task_file" ceTaskId)"
-    dashboard="$(read_property "$task_file" dashboardUrl | sed 's/\\:/:/g')"
+    dashboard="$(read_property "$task_file" dashboardUrl)"
     restore_files
     if [ "$status" -ne 0 ]; then
       errors="$(scan_errors "$log")"

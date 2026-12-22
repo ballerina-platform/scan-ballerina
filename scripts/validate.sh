@@ -19,7 +19,7 @@ require_command yq "Install mikefarah/yq v4, or run install-yq.sh first."
 
 # Credentials first, so that nothing printed later can reveal them.
 CONFIG="$(platform_config_json)" || die "$INVALID_PLATFORM_CONFIG"
-jq -r '[.. | objects | .token? | select(type == "string" or type == "number") | tostring | select(. != "")] | .[]' <<< "$CONFIG" 2> /dev/null \
+jq -r '[.. | objects | .token? | select(type == "string" and . != "")] | .[]' <<< "$CONFIG" 2> /dev/null \
   | while IFS= read -r secret; do echo "::add-mask::$secret"; done
 
 ERRORS=()
@@ -149,6 +149,8 @@ sonarqube_schema_errors() {
     def check_settings($where; $fields):
       check_fields($where; $fields),
       check_scalars($where; $fields - ["packages"]),
+      # YAML can change such a token, as 0012 to 12, so what is sent and masked would not be what was written.
+      (select((.token | type) == "number") | "\($where).token is read as a number. Put quotes around it."),
       (select(has("plugin-path") and has("plugin-version"))
         | "\($where) sets both plugin-path and plugin-version. Set one of them."),
       (select(str("host-url") != "" and (str("host-url") | test("^https://[^\\s/]+") | not))
