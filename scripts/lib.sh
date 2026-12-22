@@ -313,13 +313,30 @@ MIN_EXCLUSIONS_PLUGIN_VERSION="1.0.0"
 REPLACING_EXCLUSIONS_PLUGIN_VERSION="1.0.0-beta.1"
 
 # Prints property $1, such as sonar.exclusions, as SonarScanner reads it: from the SonarScanner JSON
-# params $3, or else from the properties file $2. An empty value in the JSON params clears the file's.
+# params $3, or else from the properties file $2, trimmed. An empty value in the JSON params clears the
+# file's.
 sonar_property() {
   if jq -e --arg key "$1" 'objects | .[$key] != null' <<< "${3:-}" > /dev/null 2>&1; then
-    jq -j --arg key "$1" '.[$key] | tostring' <<< "$3"
+    jq -j --arg key "$1" '.[$key] | tostring | gsub("^\\s+|\\s+$"; "")' <<< "$3"
   else
     read_property "$2" "$1"
   fi
+}
+
+# Prints the properties file SonarScanner reads for package $1 when the action resolves none, given the
+# JSON params $2: their project.settings, or else sonar-project.properties in their
+# sonar.projectBaseDir. Relative paths are resolved against the package, where SonarScanner runs.
+params_properties_file() {
+  local file
+  file="$(jq -j '."project.settings" // "" | tostring' <<< "$2")"
+  if [ -z "$file" ]; then
+    file="$(sonar_property sonar.projectBaseDir "" "$2")"
+    [ -n "$file" ] || return 0
+    file="$file/sonar-project.properties"
+  fi
+  file="$(to_unix_path "$file")"
+  is_absolute_path "$file" || file="$1/$file"
+  printf '%s' "$file"
 }
 
 # Prints what the plugin of $1, an item of sonarqube.json, does with the user's exclusions: replaces,
@@ -797,8 +814,9 @@ scan_toml_platforms() {
   printf '%s' "$json"
 }
 
-# Reads a key from a Java properties file. Handles '=', ':' and whitespace separators,
-# continued lines and escapes. The C locale makes awk write the UTF-8 bytes of a \uXXXX escape.
+# Reads a key from a Java properties file. Handles '=', ':' and whitespace separators, keys without
+# a value, continued lines and escapes, and trims the value as SonarScanner does. The C locale makes
+# awk write the UTF-8 bytes of a \uXXXX escape.
 read_property() {
   local file="$1" key="$2"
   [ -f "$file" ] || return 0
@@ -806,16 +824,26 @@ read_property() {
     function utf8(code) {
       if (code < 128) return sprintf("%c", code)
       if (code < 2048) return sprintf("%c%c", 192 + int(code / 64), 128 + code % 64)
-      return sprintf("%c%c%c", 224 + int(code / 4096), 128 + int(code / 64) % 64, 128 + code % 64)
+      if (code < 65536) return sprintf("%c%c%c", 224 + int(code / 4096), 128 + int(code / 64) % 64, 128 + code % 64)
+      return sprintf("%c%c%c%c", 240 + int(code / 262144), 128 + int(code / 4096) % 64, 128 + int(code / 64) % 64, 128 + code % 64)
     }
-    function unescape(text,   out, at, char, code, i) {
+    function hex4(text,   code, i) {
+      code = 0
+      for (i = 1; i <= 4; i++) code = code * 16 + index("0123456789abcdef", tolower(substr(text, i, 1))) - 1
+      return code
+    }
+    function unescape(text,   out, at, char, code) {
       while ((at = index(text, "\\")) > 0) {
         out = out substr(text, 1, at - 1)
         char = substr(text, at + 1, 1)
         text = substr(text, at + 2)
         if (char == "u" && text ~ /^[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]/) {
-          code = 0
-          for (i = 1; i <= 4; i++) code = code * 16 + index("0123456789abcdef", tolower(substr(text, i, 1))) - 1
+          code = hex4(text)
+          # A character beyond U+FFFF is written as a surrogate pair.
+          if (text ~ /^[Dd][89ABab][0-9A-Fa-f][0-9A-Fa-f]\\u[Dd][C-Fc-f][0-9A-Fa-f][0-9A-Fa-f]/) {
+            code = 65536 + (code - 55296) * 1024 + hex4(substr(text, 7)) - 56320
+            text = substr(text, 7)
+          }
           char = utf8(code)
           text = substr(text, 5)
         } else if (char == "t") char = "\t"
@@ -827,12 +855,14 @@ read_property() {
       return out text
     }
     function parse(line) {
-      sub(/^[ \t]+/, "", line)
-      if (match(line, /[ \t]*[=:][ \t]*|[ \t]+/)) {
-        k = substr(line, 1, RSTART - 1)
-        v = substr(line, RSTART + RLENGTH)
-        if (k == key) { value = unescape(v) }
-      }
+      sub(/^[ \t\f]+/, "", line)
+      # The key ends at the first separator that is not escaped.
+      match(line, /^([^\\ \t\f=:]|\\.)*/)
+      if (unescape(substr(line, 1, RLENGTH)) != key) return
+      value = substr(line, RLENGTH + 1)
+      sub(/^[ \t\f]*[=:]?[ \t\f]*/, "", value)
+      value = unescape(value)
+      gsub(/^[\001-\040]+|[\001-\040]+$/, "", value)
     }
     { sub(/\r$/, "") }
     !continued && /^[ \t]*[#!]/ { next }

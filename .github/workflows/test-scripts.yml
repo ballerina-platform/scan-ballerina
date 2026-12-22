@@ -984,6 +984,33 @@ jobs:
           printf '%s\n' 'sonar.exclusions=src\\gen\\**,a\:b/**,caf\u00e9/**' > "$WORK/escaped.properties"
           [ "$(read_property "$WORK/escaped.properties" sonar.exclusions)" = 'src\gen\**,a:b/**,café/**' ] \
             || fail "Escapes must be read as Java does: $(read_property "$WORK/escaped.properties" sonar.exclusions)"
+          # Usage: reads EXPECTED LINE...; checks sonar.exclusions in a properties file of these lines.
+          reads() {
+            local expected="$1" got
+            shift
+            printf '%s\n' "$@" > "$WORK/java.properties"
+            got="$(read_property "$WORK/java.properties" sonar.exclusions)"
+            [ "$got" = "$expected" ] || fail "$*: expected '$expected', got '$got'"
+          }
+          reads $'gen/\xf0\x9f\x98\x80/**' 'sonar.exclusions=gen/\uD83D\uDE00/**'
+          reads '' 'sonar.exclusions=gen/**' 'sonar.exclusions'
+          reads 'gen/**' 'sonar\.exclusions=gen/**'
+          reads 'gen/**' 'sonar.exclusion\u0073 : gen/**'
+          reads '' 'sonar.exclusions\=x=gen/**' 'sonar.exclusions\ x=gen/**'
+          reads 'gen/**' 'sonar.exclusions=gen/**  '
+
+          [ "$(sonar_property sonar.projectBaseDir "" '{"sonar.projectBaseDir": " .. "}')" = .. ] || fail "JSON params must be trimmed"
+
+          # Usage: params_file PARAMS EXPECTED
+          params_file() {
+            local got
+            got="$(params_properties_file app "$1")"
+            [ "$got" = "$2" ] || fail "$1: expected '$2', got '$got'"
+          }
+          params_file '{}' ''
+          params_file '{"project.settings": "conf/sonar.properties", "sonar.projectBaseDir": ".."}' app/conf/sonar.properties
+          params_file '{"project.settings": "/conf/sonar.properties"}' /conf/sonar.properties
+          params_file '{"sonar.projectBaseDir": ".."}' app/../sonar-project.properties
 
           # Usage: plugin KIND VERSION FILE EXPECTED
           plugin() {
@@ -1297,6 +1324,15 @@ jobs:
             EXCLUDE_PATHS="$PKG/utils.bal" SONAR_SCANNER_JSON_PARAMS='{"sonar.exclusions": "mine/**"}' \
             PLATFORM_CONFIG=$'sonarqube:\n  host-url: https://sonar.example\n  token: secret' CATEGORY=scanner-work \
             bash scripts/scan.sh > "$WORK/scan.log" || fail "scan.sh failed: $(cat "$WORK/scan.log")"
+          # A properties file that only SONAR_SCANNER_JSON_PARAMS names keeps its exclusions too.
+          cp "$WORK/exclusions.json" "$WORK/package-exclusions.json"
+          printf '%s\n' 'sonar.exclusions=file/**' 'sonar.test.exclusions=file-test/**' > "$WORK/custom.properties"
+          PATH="$WORK/bin:$PATH" SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null SONARQUBE=true SCAN_TOOL_VERSION=1.1.0 \
+            EXCLUDE_PATHS="$PKG/utils.bal" SONAR_SCANNER_JSON_PARAMS="{\"project.settings\": \"$WORK/custom.properties\"}" \
+            PLATFORM_CONFIG=$'sonarqube:\n  host-url: https://sonar.example\n  token: secret' CATEGORY=scanner-work \
+            bash scripts/scan.sh > "$WORK/custom.log" || fail "scan.sh failed: $(cat "$WORK/custom.log")"
+          [ "$(tr -d '\r' < "$WORK/exclusions.json")" = '["file/**,utils.bal,utils.bal/**","file-test/**,utils.bal,utils.bal/**"]' ] \
+            || fail "The exclusions of project.settings must be kept: $(cat "$WORK/exclusions.json")"
           # Usage: scan_from BASE-DIR; prints the exclusions with that sonar.projectBaseDir.
           scan_from() {
             PATH="$WORK/bin:$PATH" SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null SONARQUBE=true SCAN_TOOL_VERSION=1.1.0 \
@@ -1305,7 +1341,6 @@ jobs:
               bash scripts/scan.sh > "$WORK/base-dir.log" || fail "scan.sh failed: $(cat "$WORK/base-dir.log")"
             tr -d '\r' < "$WORK/exclusions.json"
           }
-          cp "$WORK/exclusions.json" "$WORK/package-exclusions.json"
           [ "$(scan_from ..)" = '["sonarqube-failure/utils.bal,sonarqube-failure/utils.bal/**","sonarqube-failure/utils.bal,sonarqube-failure/utils.bal/**"]' ] \
             || fail "The exclusions must be relative to sonar.projectBaseDir: $(cat "$WORK/exclusions.json")"
           [ "$(scan_from missing)" = '[null,null]' ] || fail "An unknown base directory must pass no exclusions: $(cat "$WORK/exclusions.json")"
