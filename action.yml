@@ -75,7 +75,7 @@ inputs:
     required: false
     default: ''
   github-token:
-    description: 'Token for installing Ballerina, downloading the SonarQube platform plugin from GitHub Packages and uploading to code scanning.'
+    description: 'Token for installing Ballerina, downloading the SonarQube platform plugin from GitHub Packages, uploading to code scanning, updating the alerts of suppressed findings and commenting on pull requests.'
     required: false
     default: ${{ github.token }}
 
@@ -275,6 +275,7 @@ runs:
         PLATFORM_CONFIG: ${{ inputs.platform-config }}
         INCLUDE_RULES: ${{ inputs.include-rules }}
         EXCLUDE_RULES: ${{ inputs.exclude-rules }}
+        EXCLUDE_PATHS: ${{ inputs.exclude-paths }}
         EXCLUDE_TESTS: ${{ inputs.exclude-tests }}
         SUPPRESSIONS: ${{ inputs.suppressions }}
         CATEGORY: ${{ inputs.category }}

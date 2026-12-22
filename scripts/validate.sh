@@ -19,7 +19,7 @@ require_command yq "Install mikefarah/yq v4, or run install-yq.sh first."
 
 # Credentials first, so that nothing printed later can reveal them.
 CONFIG="$(platform_config_json)" || die "$INVALID_PLATFORM_CONFIG"
-jq -r '[.. | objects | .token? | select(type == "string" and . != "")] | .[]' <<< "$CONFIG" 2> /dev/null \
+jq -r '[.. | objects | .token? | select(type == "string" or type == "number") | tostring | select(. != "")] | .[]' <<< "$CONFIG" 2> /dev/null \
   | while IFS= read -r secret; do echo "::add-mask::$secret"; done
 
 ERRORS=()

@@ -14,7 +14,7 @@ The action applies these suppressions unless `suppressions` is `false`. This pag
 ## Counts, gate and SARIF file
 
 - Suppressed findings are left out of the counts, `fail-on-severity`, `fail-on-count` and the annotations. The job summary and the `suppressed-count` output give their number.
-- The SARIF file keeps them, each with a SARIF suppression, so the accepted risk stays auditable. Every result of the merged run gets a `suppressions` array, empty when the finding is not suppressed, as SARIF requires.
+- The SARIF file keeps them, each with a SARIF suppression, so the accepted risk stays auditable. When any result of the merged run has a `suppressions` array, every result gets one, empty when the finding is not suppressed, since SARIF needs it on every result of a run or on none. When no result has one, none is added.
 - SonarQube receives only the findings that are not suppressed.
 
 ## Code scanning alerts on the default branch
@@ -34,6 +34,8 @@ Code scanning never reopens a dismissed alert and shows no new alert for a findi
 
 - one it dismissed whose suppression the change removes, which it reopens once the change is merged, unless the pull request removes the annotation itself, which is warned about at the annotation instead.
 - one dismissed by anyone whose finding the default branch no longer has, such as code reintroduced after it was fixed.
+
+These warnings are not shown in runs for pull requests from forks or runs triggered by Dependabot, where the action does not read the alerts, nor in `pull_request_target` and `workflow_run` runs, which upload to the default branch itself, so there is nothing to compare it with. The warnings at [added and removed annotations](#added-and-removed-annotations) come from the diff, so pull requests from forks and Dependabot still get those.
 
 A finding a pull request newly suppresses that is already on the default branch keeps its open alert, so code scanning shows nothing for it either.
 

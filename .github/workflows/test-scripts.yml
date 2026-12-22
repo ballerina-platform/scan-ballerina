@@ -729,7 +729,7 @@ jobs:
           done
           # A pre-release is lower than its release, and not lower than itself.
           version_ge 1.0.0-beta.1 "$MIN_SONAR_PLUGIN_VERSION" || fail "1.0.0-beta.1 must be supported"
-          for v in 1.0.0-beta.2 1.0.0-rc.1 1.0.0 1.1.0; do
+          for v in 1.0.0 1.0.0-rc.1 1.0.0 1.1.0; do
             version_ge "$v" "$MIN_SONAR_PLUGIN_VERSION" || fail "Plugin $v must be supported"
           done
           for v in 0.4.0 0.99.0 1.0.0-alpha.1 1.0.0-beta.0; do
@@ -946,21 +946,41 @@ jobs:
               || fail "bal scan $v: the messages and kinds must be kept: $(merge "$v")"
           done
 
-      # The platform plugin passes its own sonar.exclusions to SonarScanner, which replaces the user's.
-      - name: Detect a sonar.exclusions the plugin replaces
+      # exclude-paths reaches SonarScanner as exclusions relative to the package, with the user's.
+      - name: Convert exclude-paths to SonarQube exclusions
         shell: bash
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
           source scripts/lib.sh
+          # Usage: check DIR GLOBS EXPECTED, with GLOBS as a JSON list
+          check() {
+            local got
+            got="$(jq -nr -L scripts --arg dir "$1" --argjson globs "$2" 'include "common"; $globs | sonar_patterns($dir) | join(",")' | tr -d '\r')"
+            [ "$got" = "$3" ] || fail "$2 in $1: expected '$3', got '$got'"
+          }
+          check app '["app/utils.bal"]' 'utils.bal,utils.bal/**'
+          check . '["./gen/"]' 'gen,gen/**'
+          check app '["**/gen/**"]' '**/gen/**'
+          check a/b '["a/*/x?.bal"]' 'x?.bal,x?.bal/**'
+          check pkg1 '["pkg*/utils.bal"]' 'utils.bal,utils.bal/**'
+          check app '["other/utils.bal", "application/x.bal", "*.bal"]' ''
+          check ws '["ws/billing"]' 'billing,billing/**'
+          check a/b '["a/**"]' '**'
+
           WORK="$RUNNER_TEMP/sonar-exclusions"
           mkdir -p "$WORK"
-          printf '%s\n' 'sonar.projectKey=key' 'sonar.exclusions=generated/**' > "$WORK/excluding.properties"
-          printf '%s\n' 'sonar.projectKey=key' > "$WORK/plain.properties"
-          sonar_exclusions_set "$WORK/excluding.properties" '{}' || fail "The properties file's sonar.exclusions must be detected"
-          sonar_exclusions_set "$WORK/plain.properties" '{"sonar.exclusions": "a/**"}' || fail "sonar.exclusions in the JSON params must be detected"
-          sonar_exclusions_set "" '{"sonar.exclusions": "a/**"}' || fail "sonar.exclusions in the JSON params must be detected without a properties file"
-          ! sonar_exclusions_set "$WORK/plain.properties" '{"sonar.projectKey": "k"}' || fail "Nothing is detected when sonar.exclusions is not set"
+          printf '%s\n' 'sonar.projectKey=key' 'sonar.exclusions=a/**,\' '  b/**' 'sonar.projectName=after' > "$WORK/sonar.properties"
+          [ "$(sonar_property sonar.exclusions "$WORK/sonar.properties" '{}')" = 'a/**,b/**' ] || fail "A continued property must be read whole"
+          [ "$(read_property "$WORK/sonar.properties" sonar.projectName)" = after ] || fail "The property after a continued one must be read"
+          [ "$(sonar_property sonar.exclusions "$WORK/sonar.properties" '{"sonar.exclusions": "c/**"}')" = 'c/**' ] || fail "The JSON params must win"
+          [ -z "$(sonar_property sonar.test.exclusions "" '{}')" ] || fail "An unset property must be empty"
+
+          replaces() { sonar_plugin_replaces_exclusions "{\"plugin\": {\"kind\": \"$1\", \"value\": \"$2\"}, \"plugin-file\": \"$3\"}"; }
+          replaces version 1.0.0-beta.1 /x.jar || fail "1.0.0-beta.1 replaces the exclusions"
+          replaces version latest /c/sonar-platform-plugin-1.0.0-beta.1.jar || fail "latest that is 1.0.0-beta.1 replaces the exclusions"
+          ! replaces version 1.0.0 /x.jar || fail "1.0.0 keeps the exclusions"
+          ! replaces file libs/plugin.jar /libs/plugin.jar || fail "A plugin file is not known to replace the exclusions"
 
       - name: Check the unsupported tool-version error
         shell: bash
@@ -1164,6 +1184,9 @@ jobs:
           ACTOR='dependabot[bot]' check sonarqube-missing-restricted sonarqube '' pass warning "Skipping sonarqube"
           check sonarqube-unknown-field sonarqube $'sonarqube:\n  tokn: x' fail error 'platform-config.sonarqube has an unknown field "tokn"'
           check sonarqube-ok sonarqube "$SONAR_OK" pass
+          # An unquoted token of digits only is a number in YAML.
+          check sonarqube-numeric-token sonarqube $'sonarqube:\n  host-url: https://sonar.example.com\n  token: 12345678\n  project-key: k' pass
+          grep -qxF '::add-mask::12345678' "$WORK/sonarqube-numeric-token.log" || fail "A numeric token must be masked"
           check sonarqube-prerelease-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 1.0.0-beta.1' pass
           check sonarqube-old-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 0.4.0' fail error "plugin-version is 0.4.0, but the oldest supported version is 1.0.0-beta.1. .*Use ballerina-platform/scan-ballerina@v0 for plugin 0.4.0"
           check sonarqube-release-plugin sonarqube "$SONAR_OK"$'\n  plugin-version: 1.0.0' pass
@@ -1238,6 +1261,7 @@ jobs:
           dir="$(jq -r '."sonar.working.directory" // ".scannerwork"' <<< "$SONAR_SCANNER_JSON_PARAMS")"
           rm -rf "$dir"
           mkdir -p "$dir"
+          jq -c '[."sonar.exclusions", ."sonar.test.exclusions"]' <<< "$SONAR_SCANNER_JSON_PARAMS" > "$WORK/exclusions.json"
           printf 'ceTaskId=task-1\ndashboardUrl=https\\://sonar.example/dashboard\n' > "$dir/report-task.txt"
           touch "$dir/.sonar_lock"
           EOF
@@ -1249,13 +1273,18 @@ jobs:
             "host-url": "https://sonar.example", "project-key": "kept", "project-name": "", "sonar-user-home": $home}]' > "$WORK/sonarqube.json"
           mkdir -p "$PKG/.scannerwork"
           echo mine > "$PKG/.scannerwork/kept"
+          export WORK
           PATH="$WORK/bin:$PATH" SCAN_WORK_DIR="$WORK" GITHUB_OUTPUT=/dev/null SONARQUBE=true SCAN_TOOL_VERSION=1.1.0 \
+            EXCLUDE_PATHS="$PKG/utils.bal" SONAR_SCANNER_JSON_PARAMS='{"sonar.exclusions": "mine/**"}' \
             PLATFORM_CONFIG=$'sonarqube:\n  host-url: https://sonar.example\n  token: secret' CATEGORY=scanner-work \
             bash scripts/scan.sh > "$WORK/scan.log" || fail "scan.sh failed: $(cat "$WORK/scan.log")"
           [ "$(cat "$PKG/.scannerwork/kept")" = mine ] || fail "The user's file in .scannerwork must be kept"
           [ "$(ls -A "$PKG/.scannerwork")" = kept ] || fail "SonarScanner must not write to .scannerwork: $(ls -A "$PKG/.scannerwork")"
           jq -e '. == [{package: "test/restore/sonarqube-failure", "project-key": "kept", "dashboard-url": "https://sonar.example/dashboard", "task-id": "task-1"}]' \
             "$WORK/sonarqube-uploads.json" > /dev/null || fail "The upload must be read from the working directory: $(cat "$WORK/sonarqube-uploads.json")"
+          [ "$(tr -d '\r' < "$WORK/exclusions.json")" = '["mine/**,utils.bal,utils.bal/**","utils.bal,utils.bal/**"]' ] \
+            || fail "exclude-paths must be added to the user's exclusions: $(cat "$WORK/exclusions.json")"
+          grep -q "::warning.*replaces sonar.exclusions" "$WORK/scan.log" || fail "Plugin 1.0.0-beta.1 must warn: $(cat "$WORK/scan.log")"
           rm -rf "$PKG/.scannerwork"
           [ -z "$(git status --porcelain -- test)" ] || fail "The scan left changes in test: $(git status --porcelain -- test)"
 
@@ -1418,8 +1447,8 @@ jobs:
           ! grep -q "SonarQube" <<< "$LOG" || fail "sarif: the warning must not mention SonarQube: $LOG"
 
           find_units sonarqube "$WS" "**/billing" true
-          grep -q "::warning.*Its findings are still uploaded to SonarQube" <<< "$LOG" \
-            || fail "sonarqube: the warning must say SonarQube still gets the member: $LOG"
+          grep -q "::warning.*Its files are left out of the SonarQube project too" <<< "$LOG" \
+            || fail "sonarqube: the warning must say which plugin leaves the member out of SonarQube: $LOG"
 
           find_units all-members "$WS" "$WS/*" true
           [ "$UNITS" = '[]' ] || fail "all-members: the workspace must not be scanned: $UNITS"

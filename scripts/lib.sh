@@ -307,11 +307,29 @@ old_sonar_plugin_message() {
     "$2" "$1" "$MIN_SONAR_PLUGIN_VERSION" "$MIN_SONAR_PLUGIN_VERSION" "$DEFAULT_SONAR_PLUGIN_VERSION" "$V0_ACTION" "$1"
 }
 
-# True when SonarQube properties file $1 or the SonarScanner JSON params $2 set sonar.exclusions,
-# which the platform plugin replaces with its own on the SonarScanner command line.
-sonar_exclusions_set() {
-  [ -n "$(read_property "$1" sonar.exclusions)" ] \
-    || jq -e 'objects | has("sonar.exclusions")' <<< "${2:-}" > /dev/null 2>&1
+# The first platform plugin that adds the user's sonar.exclusions and sonar.test.exclusions to its own.
+# Older ones replace them.
+MIN_EXCLUSIONS_PLUGIN_VERSION="1.0.0"
+
+# Prints property $1, such as sonar.exclusions, as SonarScanner reads it: from the SonarScanner JSON
+# params $3, or else from the properties file $2.
+sonar_property() {
+  local value
+  value="$(jq -r --arg key "$1" 'objects | .[$key] // "" | tostring' <<< "${3:-}" 2> /dev/null | tr -d '\r' || true)"
+  [ -n "$value" ] || value="$(read_property "$2" "$1")"
+  printf '%s' "$value"
+}
+
+# Succeeds when the plugin of $1, an item of sonarqube.json, is known to replace the user's exclusions.
+# The version latest resolved to is in the name of the downloaded file. Other plugin files are not known.
+sonar_plugin_replaces_exclusions() {
+  local version
+  version="$(jq -r 'select(.plugin.kind == "version") | .plugin.value
+    | if . == "latest" then "" else . end' <<< "$1" | tr -d '\r')"
+  if [ -z "$version" ] && [ "$(jq -r '.plugin.kind' <<< "$1" | tr -d '\r')" = version ]; then
+    version="$(jq -r '."plugin-file" | sub(".*sonar-platform-plugin-"; "") | sub("\\.jar$"; "")' <<< "$1" | tr -d '\r')"
+  fi
+  [[ "$version" =~ ^[0-9] ]] && ! version_ge "$version" "$MIN_EXCLUSIONS_PLUGIN_VERSION"
 }
 
 # Prints the SHA-256 of platform plugin version $1, failing when this release does not know it.
@@ -780,10 +798,7 @@ read_property() {
   local file="$1" key="$2"
   [ -f "$file" ] || return 0
   awk -v key="$key" '
-    { sub(/\r$/, "") }
-    /^[ \t]*[#!]/ { next }
-    {
-      line = $0
+    function parse(line) {
       sub(/^[ \t]+/, "", line)
       if (match(line, /[ \t]*[=:][ \t]*/)) {
         k = substr(line, 1, RSTART - 1)
@@ -791,7 +806,17 @@ read_property() {
         if (k == key) { value = v }
       }
     }
-    END { if (value != "") print value }
+    { sub(/\r$/, "") }
+    !continued && /^[ \t]*[#!]/ { next }
+    {
+      line = $0
+      if (continued) { sub(/^[ \t]+/, "", line); line = held line }
+      # An odd number of backslashes at the end continues the line.
+      continued = match(line, /\\+$/) && RLENGTH % 2 == 1
+      if (continued) { held = substr(line, 1, length(line) - 1); next }
+      parse(line)
+    }
+    END { if (continued) parse(held); if (value != "") print value }
   ' "$file"
 }
 
