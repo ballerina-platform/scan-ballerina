@@ -43,7 +43,7 @@ A finding a pull request newly suppresses that is already on the default branch 
 
 ### Added and removed annotations
 
-In `pull_request` and `pull_request_target` runs, the action reads the `@scan:Suppress` annotations the pull request adds and removes from the diff with its base commit, also in runs for forks and Dependabot. It shows one warning at each added annotation, naming its rules and its reason, since its findings are left out of the counts and the gate as soon as it is pushed, whether or not a reviewer accepts it, and one at each removed one, since its findings are counted again and their alerts stay dismissed until the merge. The job summary gives their number.
+In `pull_request` and `pull_request_target` runs, the action reads the `@scan:Suppress` annotations the pull request adds and removes from the diff of the checked-out commit with its base commit, also in runs for forks and Dependabot. A `pull_request_target` run checks out the base branch by default, so it finds none and shows no warnings; only a run that checks out the pull request's code gets them, which [SonarQube](sonarqube.md) warns against for untrusted code. It shows one warning at each added annotation, naming its rules and its reason, since its findings are left out of the counts and the gate as soon as it is pushed, whether or not a reviewer accepts it, and one at each removed one, since its findings are counted again and their alerts stay dismissed until the merge. The job summary gives their number.
 
 Unless `suppression-comments` is `false`, an annotation added or removed for findings already on the default branch, which code scanning shows nothing for, also gets a review comment at its line, on the deleted line for a removed one, naming its rules and its reason:
 

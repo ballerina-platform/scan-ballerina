@@ -69,7 +69,7 @@ done < <(jq -r '.[] | select(.all) | .path' <<< "$WS_EXCLUDES")
 while IFS=$'\t' read -r ws member; do
   message="'$member' matches exclude-paths, but it is a member of the workspace '$ws', which is scanned as a whole. It is still built and scanned, so its errors still fail the scan; its findings are left out of the SARIF file, the platforms that read it and the gate."
   [ "${SONARQUBE:-false}" != true ] \
-    || message="$message Its files are left out of the SonarQube project too, with SonarQube platform plugin $MIN_EXCLUSIONS_PLUGIN_VERSION or later. An older plugin still reports them."
+    || message="$message Its files are left out of the SonarQube project too."
   log_warning "$message"
 done < <(jq -r '.[] | select(.all | not) | .path as $ws | .excluded[] | [$ws, .] | @tsv' <<< "$WS_EXCLUDES")
 UNITS="$(jq -c -L "$SCRIPT_DIR" --argjson excludes "$EXCLUDES" --argjson ws "$WS_EXCLUDES" '

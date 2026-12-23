@@ -67,13 +67,9 @@ supported_tool_versions() {
 }
 
 # Succeeds when the action supports scan tool version $1. A pre-release of a line's first version,
-# such as 1.1.0-beta.1 or 1.1.0-<timestamp>, is supported only with staging Central, which is for
-# testing a scan tool before its release, or with $2 set to stage-central.
+# such as 1.1.0-beta.1, is not supported.
 tool_supported() {
   local lower="$1" first below _ row
-  if [ -n "$CENTRAL_CACHE_PREFIX" ] || [ "${2:-}" = stage-central ]; then
-    lower="${1%%-*}"
-  fi
   for row in "${SCAN_TOOL_ROWS[@]}"; do
     [ -n "$row" ] || continue
     read -r first below _ <<< "$row"
@@ -89,22 +85,14 @@ tool_supported() {
 V0_ACTION="ballerina-platform/scan-ballerina@v0"
 
 # Prints the error for scan tool version $1, which the action does not support. $2 says where the
-# version came from, such as "tool-version is 0.14.0". With $3 set to resolved, Ballerina Central
-# chose it, so the error points to staging Central, where bal scan 1.x is until its release.
+# version came from, such as "tool-version is 0.14.0".
 unsupported_tool_message() {
   if version_ge "${1%%-*}" "$MIN_TOOL_VERSION"; then
     printf '%s, which is not supported. The action supports %s. Set one of these, or leave tool-version empty to use the latest version compatible with the Ballerina version.' "$2" "$(supported_tool_versions)"
-    if [ -z "$CENTRAL_CACHE_PREFIX" ] && tool_supported "$1" stage-central; then
-      printf ' To test the pre-release %s, set the environment variable BALLERINA_STAGE_CENTRAL to true.' "$1"
-    fi
     return
   fi
   printf '%s, but this version of the action supports bal scan %s and later only. Use %s for bal scan %s, or set tool-version to %s or later.' \
     "$2" "$MIN_TOOL_VERSION" "$V0_ACTION" "$1" "$MIN_TOOL_VERSION"
-  # TODO: Remove once bal scan 1.0.0 and 1.1.0 are released to Ballerina Central.
-  if [ "${3:-}" = resolved ] && [ -z "$CENTRAL_CACHE_PREFIX" ]; then
-    printf ' During the bal scan 1.x beta, 1.x may be only on Ballerina staging Central: set the environment variable BALLERINA_STAGE_CENTRAL to true to use it.'
-  fi
 }
 
 # Workspaces came with Ballerina 2201.13.0, so only the scan tool lines for it scan them: 1.0.x, for
@@ -121,28 +109,13 @@ bool_setting() {
   [ "$(trim "$1")" = false ] && echo false || echo true
 }
 
-# bal pulls packages and tools from Ballerina staging Central when BALLERINA_STAGE_CENTRAL is true,
-# in any case, as for testing a pre-release, so the registry calls follow it. The answers cached for
-# a job are kept apart per Central, so that a staging Central answer is never used for Ballerina
-# Central.
-case "${BALLERINA_STAGE_CENTRAL:-}" in
-  [Tt][Rr][Uu][Ee])
-    CENTRAL_REGISTRY_URL="https://api.staging-central.ballerina.io/2.0/registry"
-    CENTRAL_CACHE_PREFIX="stage-central-"
-    ;;
-  *)
-    CENTRAL_REGISTRY_URL="https://api.central.ballerina.io/2.0/registry"
-    CENTRAL_CACHE_PREFIX=""
-    ;;
-esac
+CENTRAL_REGISTRY_URL="https://api.central.ballerina.io/2.0/registry"
 
 # The Central API 'bal tool pull scan' uses to pick the latest scan tool for a Ballerina version.
 CENTRAL_TOOLS_URL="$CENTRAL_REGISTRY_URL/tools"
 CENTRAL_PLATFORM="java21"
 # The Central APIs for the latest Ballerina, which setup-ballerina also uses, and for every
 # published scan tool version, with each version's details under $CENTRAL_SCAN_TOOL_VERSIONS_URL/<version>.
-# Ballerina comes from Ballerina Central with staging Central too: setup-ballerina installs it from
-# there, and staging Central does not keep its latest distribution up to date.
 CENTRAL_LATEST_BALLERINA_URL="https://api.central.ballerina.io/2.0/update-tool/distributions/latest?version=2201.0.0"
 CENTRAL_SCAN_TOOL_VERSIONS_URL="$CENTRAL_REGISTRY_URL/packages/ballerina/tool_scan"
 
@@ -208,7 +181,7 @@ gh_pages() {
 # Prints the latest scan tool compatible with Ballerina $1. Central picks it from the Ballerina
 # version in the User-Agent, as it does for 'bal tool pull scan'.
 latest_compatible_tool_version() {
-  cached_latest_version "${CENTRAL_CACHE_PREFIX}scan-tool-for-ballerina-$1" fetch_compatible_tool_version "$1"
+  cached_latest_version "scan-tool-for-ballerina-$1" fetch_compatible_tool_version "$1"
 }
 fetch_compatible_tool_version() {
   central_get -H "User-Agent: $1" -H "Ballerina-Platform: $CENTRAL_PLATFORM" "$CENTRAL_TOOLS_URL/scan" \
@@ -221,12 +194,12 @@ pick_compatible_tool() {
   PICKED_TOOL="$(latest_compatible_tool_version "$1")" || return 1
   echo "The latest bal scan compatible with Ballerina $1 is $PICKED_TOOL."
   tool_supported "$PICKED_TOOL" \
-    || die "$(unsupported_tool_message "$PICKED_TOOL" "Ballerina Central picked bal scan $PICKED_TOOL as the latest version compatible with Ballerina $1" resolved)"
+    || die "$(unsupported_tool_message "$PICKED_TOOL" "Ballerina Central picked bal scan $PICKED_TOOL as the latest version compatible with Ballerina $1")"
 }
 
 # Prints the latest scan tool release, whatever Ballerina it needs. Pre-releases are left out.
 latest_tool_version() {
-  cached_latest_version "${CENTRAL_CACHE_PREFIX}latest-scan-tool" fetch_latest_tool_version
+  cached_latest_version "latest-scan-tool" fetch_latest_tool_version
 }
 fetch_latest_tool_version() {
   central_get "$CENTRAL_SCAN_TOOL_VERSIONS_URL" | jq -r '.[]' \
@@ -238,7 +211,7 @@ fetch_latest_tool_version() {
 # Ballerina of the scan tool's line is used when that is later.
 tool_min_ballerina() {
   local central known
-  central="$(cached_version "${CENTRAL_CACHE_PREFIX}ballerina-for-scan-tool-$1" fetch_tool_min_ballerina "$1")" || return 1
+  central="$(cached_version "ballerina-for-scan-tool-$1" fetch_tool_min_ballerina "$1")" || return 1
   known="$(known_tool_min_ballerina "$1")"
   if version_ge "$known" "$central"; then
     printf '%s' "$known"
@@ -289,15 +262,15 @@ fetch_latest_ballerina_version() {
 # The SonarQube platform plugin, published to GitHub Packages, which needs a token with
 # read:packages. The 0.x versions were built for scan tool 0.x and are left to the v0 line of the
 # action.
-MIN_SONAR_PLUGIN_VERSION="1.0.0-beta.1"
+MIN_SONAR_PLUGIN_VERSION="1.0.0"
 SONAR_PLUGIN_URL="https://maven.pkg.github.com/ballerina-platform/sonar-ballerina/io/ballerina/sonar/sonar-platform-plugin/{version}/sonar-platform-plugin-{version}.jar"
 
 # The plugin version used when none is given.
-DEFAULT_SONAR_PLUGIN_VERSION="1.0.0-beta.1"
+DEFAULT_SONAR_PLUGIN_VERSION="1.0.0"
 
 # Known plugin versions, newest first, and the SHA-256 a download must match.
 SONAR_PLUGINS="\
-1.0.0-beta.1 db57fbc16b38b7ed540f289d418d83b108aea58b21f563d6217ca4eb324d3a65
+1.0.0 aeeb5c882a9f669ab3eb90f20509bbadceb5d8629348e75293296aa629d7e32f
 "
 
 # Prints the error for platform plugin version $1, older than the action supports. $2 says where it
@@ -306,11 +279,6 @@ old_sonar_plugin_message() {
   printf '%s is %s, but the oldest supported version is %s. Set %s or later, or leave it out to use the default version %s. Use %s for plugin %s, which works with bal scan 0.x.' \
     "$2" "$1" "$MIN_SONAR_PLUGIN_VERSION" "$MIN_SONAR_PLUGIN_VERSION" "$DEFAULT_SONAR_PLUGIN_VERSION" "$V0_ACTION" "$1"
 }
-
-# The first platform plugin that adds the user's sonar.exclusions and sonar.test.exclusions to its own,
-# and the only supported one before it, which replaces them.
-MIN_EXCLUSIONS_PLUGIN_VERSION="1.0.0"
-REPLACING_EXCLUSIONS_PLUGIN_VERSION="1.0.0-beta.1"
 
 # Prints property $1, such as sonar.exclusions, as SonarScanner reads it: from the SonarScanner JSON
 # params $3, or else from the properties file $2, trimmed. An empty value in the JSON params clears the
@@ -339,18 +307,10 @@ params_properties_file() {
   printf '%s' "$file"
 }
 
-# Prints what the plugin of $1, an item of sonarqube.json, does with the user's exclusions: replaces,
-# adds, or unknown for a plugin file or URL. The version latest resolved to is in the file's name.
-sonar_plugin_exclusions() {
-  local version
-  version="$(jq -r 'if .plugin.kind != "version" then ""
-    elif .plugin.value == "latest" then ."plugin-file" | sub(".*sonar-platform-plugin-"; "") | sub("\\.jar$"; "")
-    else .plugin.value end' <<< "$1" | tr -d '\r')"
-  case "$version" in
-    "") printf unknown ;;
-    "$REPLACING_EXCLUSIONS_PLUGIN_VERSION") printf replaces ;;
-    *) printf adds ;;
-  esac
+# Succeeds when the plugin of $1, an item of sonarqube.json, is a version the action checked, which
+# adds the user's exclusions to its own. A plugin file or URL is not checked.
+sonar_plugin_version_known() {
+  [ "$(jq -r '.plugin.kind' <<< "$1" | tr -d '\r')" = version ]
 }
 
 # Prints the SHA-256 of platform plugin version $1, failing when this release does not know it.
