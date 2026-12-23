@@ -269,9 +269,8 @@ SONAR_PLUGIN_URL="https://maven.pkg.github.com/ballerina-platform/sonar-ballerin
 DEFAULT_SONAR_PLUGIN_VERSION="1.0.0"
 
 # Known plugin versions, newest first, and the SHA-256 a download must match.
-# TODO(GA): replace the placeholder with the SHA-256 of sonar-platform-plugin-1.0.0.jar once it is released.
 SONAR_PLUGINS="\
-1.0.0 SHA256-OF-SONAR-PLATFORM-PLUGIN-1.0.0
+1.0.0 aeeb5c882a9f669ab3eb90f20509bbadceb5d8629348e75293296aa629d7e32f
 "
 
 # Prints the error for platform plugin version $1, older than the action supports. $2 says where it
